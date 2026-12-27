@@ -603,7 +603,7 @@ function showError(error) {
 async function boot() {
   try {
     if(!B)throw new Error('本地 Babylon.js 引擎未加载：请确认 vendor/babylon.js 已发布。');
-    if(!B.Engine.IsSupported())throw new Error('当前浏览器没有可用的 WebGL 图形加速，请在浏览器设置中启用硬件加速。');
+    if(!B.Engine.IsSupported)throw new Error('当前浏览器没有可用的 WebGL 图形加速，请在浏览器设置中启用硬件加速。');
     $('bootText').textContent='初始化 Babylon.js 3D 图形引擎…';
     engine=new B.Engine(canvas,true,{
       preserveDrawingBuffer:false,
