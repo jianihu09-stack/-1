@@ -60,6 +60,7 @@
       <button data-mode="tour">山谷接驳车</button>
     </div>
     <button id="pauseButton" class="pause-button" aria-label="暂停">Ⅱ</button>
+    <button id="journalButton" class="journal-button" aria-label="探索图鉴">图鉴</button>
   </div>
   <div class="race-panel glass">
     <div class="race-label">ALPINE CIRCUIT · STAGE 01</div>
@@ -89,6 +90,16 @@
     <button id="resumeButton" class="ui-btn primary">继续探索</button>
     <button id="restartButton" class="ui-btn secondary">重新开始</button>
     <button id="menuButton" class="ui-btn secondary">返回主菜单</button>
+  </div>
+</section>
+<section id="journalScreen" class="screen-cover modal-cover hidden">
+  <div class="modal-card journal-card">
+    <div class="eyebrow">ALPINE FIELD JOURNAL</div>
+    <h2>山谷探索图鉴</h2>
+    <p>发现沿途六处景点，记录这趟阿尔卑斯旅程。</p>
+    <div id="journalProgress" class="journal-progress">0 / 6 处景点已发现</div>
+    <div id="journalEntries" class="journal-entries"></div>
+    <button id="journalCloseButton" class="ui-btn primary">返回山谷</button>
   </div>
 </section>
 <section id="finishScreen" class="screen-cover modal-cover hidden">
