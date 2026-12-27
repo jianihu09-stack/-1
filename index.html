@@ -312,7 +312,7 @@ function buildTerrain(){
     const normals=[];B.VertexData.ComputeNormals(positions,ground.getIndices(),normals);ground.setVerticesData(B.VertexBuffer.NormalKind,normals,true);
     ground.material=gm;ground.isPickable=false;ground.receiveShadows=true;ground.checkCollisions=true;
     ground.metadata={worldChunk:true,chunkX:tx,chunkZ:tz};terrainMeshes.push(ground);
-    if(center)terrain=ground;
+    if(tx===0&&tz===0)terrain=ground;
   }
   return terrain;
 }
