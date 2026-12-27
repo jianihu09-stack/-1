@@ -8,18 +8,46 @@ const START_Z = -1740;
 const FINISH_Z = 1780;
 const CHECKPOINT_Z = [-1160, -580, 0, 580, 1160, 1600];
 const DISCOVERY_POINTS = [
-  {id:'glacier',z:-1370,offset:34,name:'蓝冰观景台',region:'冰川高地'},
-  {id:'pines',z:-760,offset:-38,name:'云杉林木屋',region:'针叶林谷'},
-  {id:'ridge',z:-110,offset:42,name:'风脊观景点',region:'高山草甸'},
-  {id:'meadow',z:520,offset:-36,name:'高山花甸',region:'高山草甸'},
-  {id:'lake',z:1090,offset:38,name:'翡翠冰湖',region:'冰湖山谷'},
-  {id:'village',z:1510,offset:-32,name:'山谷小镇',region:'冰湖山谷'}
+  {id:'glacier',z:-1370,offset:34,name:'蓝冰观景台',region:'冰川高地',detail:'记录冰川边缘的蓝白色冰层与远处山脊。'},
+  {id:'glacier-cable',z:-1100,offset:-42,name:'冰川缆车上站',region:'冰川高地',detail:'从高处观察冰川谷地与山脉轮廓。'},
+  {id:'pines',z:-760,offset:-38,name:'云杉林木屋',region:'针叶林谷',detail:'记录林间木屋、针叶林与山谷植被。'},
+  {id:'forest-bridge',z:-430,offset:54,name:'林间木桥',region:'针叶林谷',detail:'探索横跨林间溪流的步行木桥。'},
+  {id:'ridge',z:-110,offset:42,name:'风脊观景点',region:'高山草甸',detail:'观察山脊风向标与开阔草甸。'},
+  {id:'weather-station',z:240,offset:-58,name:'高山气象站',region:'高山草甸',detail:'了解高山天气观测与云层变化。'},
+  {id:'meadow',z:520,offset:-36,name:'高山花甸',region:'高山草甸',detail:'记录高山花甸与季节性植物景观。'},
+  {id:'waterfall',z:830,offset:58,name:'瀑布步道',region:'冰湖山谷',detail:'沿步行观景点查看山谷瀑布与溪流。'},
+  {id:'lake',z:1090,offset:38,name:'翡翠冰湖',region:'冰湖山谷',detail:'记录冰湖颜色、湖岸和周围雪峰。'},
+  {id:'lake-pier',z:1320,offset:-52,name:'湖畔木栈道',region:'冰湖山谷',detail:'探索湖畔栈道与湿地观景区域。'},
+  {id:'village',z:1510,offset:-32,name:'山谷小镇',region:'冰湖山谷',detail:'记录山谷小镇的建筑与公共广场。'},
+  {id:'village-square',z:1690,offset:30,name:'山谷中心广场',region:'冰湖山谷',detail:'完成山谷公共空间的最后一处观察记录。'}
 ];
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const V = (x, y, z) => new B.Vector3(x, y, z);
 const C = (hex) => B.Color3.FromHexString(hex);
+const PROFILE_STORAGE_KEY='ridgeline-expedition-profile-v1';
+function loadExpeditionProfile(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY)||'null');
+    return {xp:Math.max(0,Number(saved?.xp)||0),discovered:Array.isArray(saved?.discovered)?Array.from(new Set(saved.discovered.filter(x=>typeof x==='string'))):[]};
+  }catch(_){return {xp:0,discovered:[]};}
+}
+let expeditionProfile=loadExpeditionProfile();
+const WORLD_REGIONS=[
+  {name:'冰川高地',start:-1740,end:-1031,detail:'冰川、雪峰与高处观景台'},
+  {name:'针叶林谷',start:-1030,end:-281,detail:'云杉森林、木屋与溪谷'},
+  {name:'高山草甸',start:-280,end:649,detail:'开阔草甸、山脊与气象站'},
+  {name:'冰湖山谷',start:650,end:1780,detail:'瀑布、冰湖与山谷小镇'}
+];
+function expeditionRank(){
+  const level=Math.min(10,1+Math.floor(expeditionProfile.xp/1000));
+  const names=['初访旅人','山谷观察员','自然记录员','高山向导','山地探索家','阿尔卑斯学者','山谷守望者','远景勘察员','山地博物家','阿尔卑斯传奇'];
+  return {level,name:names[level-1],progress:(expeditionProfile.xp%1000)/1000,next:Math.max(0,level*1000-expeditionProfile.xp)};
+}
+function saveExpeditionProfile(){
+  try{localStorage.setItem(PROFILE_STORAGE_KEY,JSON.stringify(expeditionProfile));}catch(error){console.warn('Expedition progress could not be saved:',error);}
+}
 const MODES = {
   bike: { name: '山地自行车', max: 10, accel: 5.5, turn: 0.82, grip: 8.0 },
   snow: { name: '单板滑雪', max: 10, accel: 4.8, turn: 0.72, grip: 10.0 },
@@ -32,7 +60,7 @@ let riderRig={};
 let cloudNodes=[];
 let discoveriesFound=new Set();
 let activityMode='route', selectedActivity='route';
-let journalReturnState='playing';
+let journalReturnState='playing',mapReturnState='playing',activeRegion=null;
 let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup, skiPoleGroup;
 let wheelFront, wheelRear, playerMeshes = [];
 let importedBikeGroup = null, importedBikeLoaded = false;
@@ -658,12 +686,17 @@ function updateDiscoveries() {
       discoveriesFound.add(point.id);
       playDiscoverySound();
       score+=500;
+      if(!expeditionProfile.discovered.includes(point.id)){
+        expeditionProfile.discovered.push(point.id);
+        expeditionProfile.xp+=500;
+        saveExpeditionProfile();
+      }
       if(point.ring){
         point.ring.material=materials['Discovery beacon found']||(materials['Discovery beacon found']=mat('Discovery beacon found','#f5d58f',.2,.18));
         point.ring.material.emissiveColor=C('#f3bf62');
       }
       if(discoveriesFound.size===DISCOVERY_POINTS.length){
-        setToast('阿尔卑斯图鉴完成 · 已发现全部六处景点');
+        setToast('阿尔卑斯远征完成 · 已记录全部十二处景点');
         if(activityMode==='free')completeRun();
       }else{
         setToast('发现景点：'+point.name+' · +500 分');
@@ -797,6 +830,11 @@ function renderJournal() {
   const entries=$('journalEntries');
   if(!entries)return;
   entries.innerHTML='';
+  const rank=expeditionRank();
+  const profile=$('journalProfile');
+  if(profile){
+    profile.innerHTML='<div class="expedition-rank"><span>远征等级</span><strong>LV '+rank.level+' · '+rank.name+'</strong></div><div class="expedition-xp"><i style="width:'+Math.round(rank.progress*100)+'%"></i></div><small>累计经验 '+expeditionProfile.xp.toLocaleString('zh-CN')+' XP · 距离下一级 '+rank.next+' XP</small>';
+  }
   DISCOVERY_POINTS.forEach((point,index)=>{
     const found=discoveriesFound.has(point.id);
     const row=document.createElement('div');
@@ -807,14 +845,69 @@ function renderJournal() {
     const name=document.createElement('strong');
     name.textContent=point.name;
     const region=document.createElement('small');
-    region.textContent=point.region;
+    region.textContent=point.region+' · '+point.detail;
     info.append(name,region);
     const status=document.createElement('em');
     status.textContent=found?'已发现':'待探索';
     row.append(number,info,status);
     entries.appendChild(row);
   });
-  $('journalProgress').textContent=discoveriesFound.size+' / '+DISCOVERY_POINTS.length+' 处景点已发现';
+  $('journalProgress').textContent='本次旅程 '+discoveriesFound.size+' / '+DISCOVERY_POINTS.length+' 处观察点已记录 · 累计 '+expeditionProfile.discovered.length+' / '+DISCOVERY_POINTS.length;
+}
+function mapCoordinates(z,x){
+  return {x:clamp(180+x*.17,22,338),y:24+((z-START_Z)/(FINISH_Z-START_Z))*412};
+}
+function renderWorldMap(){
+  const route=$('mapRoute'),markers=$('mapMarkers'),player=$('mapPlayerMarker');
+  if(!route||!markers||!player)return;
+  const routePoints=[];
+  for(let i=0;i<=80;i++){
+    const z=START_Z+(FINISH_Z-START_Z)*i/80;
+    const p=mapCoordinates(z,routeX(z));
+    routePoints.push((i?'L':'M')+p.x.toFixed(1)+' '+p.y.toFixed(1));
+  }
+  route.setAttribute('d',routePoints.join(' '));
+  markers.innerHTML='';
+  const ns='http://www.w3.org/2000/svg';
+  DISCOVERY_POINTS.forEach((point,index)=>{
+    const p=mapCoordinates(point.z,routeX(point.z)+point.offset);
+    const found=expeditionProfile.discovered.includes(point.id);
+    const group=document.createElementNS(ns,'g');
+    group.setAttribute('class','map-marker'+(found?' found':''));
+    const circle=document.createElementNS(ns,'circle');
+    circle.setAttribute('cx',p.x);circle.setAttribute('cy',p.y);circle.setAttribute('r',found?'7':'5');
+    const label=document.createElementNS(ns,'text');
+    label.setAttribute('x',p.x);label.setAttribute('y',p.y+3.2);label.textContent=String(index+1);
+    const title=document.createElementNS(ns,'title');title.textContent=point.name+(found?' · 已记录':' · 待探索');
+    group.append(circle,label,title);markers.appendChild(group);
+  });
+  const current=mapCoordinates(playerPosition.z,playerPosition.x);
+  player.setAttribute('transform','translate('+current.x+' '+current.y+')');
+  const region=regionForPosition(playerPosition.z);
+  $('mapCurrentRegion').textContent='当前位置：'+region;
+  const rank=expeditionRank();
+  $('mapRank').textContent='LV '+rank.level+' · '+rank.name;
+  $('mapProgress').textContent=expeditionProfile.discovered.length+' / '+DISCOVERY_POINTS.length+' 处地点已永久记录';
+  const list=$('mapRegionList');list.innerHTML='';
+  WORLD_REGIONS.forEach(item=>{
+    const total=DISCOVERY_POINTS.filter(p=>p.region===item.name).length;
+    const done=DISCOVERY_POINTS.filter(p=>p.region===item.name&&expeditionProfile.discovered.includes(p.id)).length;
+    const row=document.createElement('div');
+    row.className='map-region-item'+(item.name===region?' current':'');
+    const name=document.createElement('strong');name.textContent=item.name;
+    const detail=document.createElement('small');detail.textContent=item.detail;
+    const count=document.createElement('b');count.textContent=done+' / '+total;
+    row.append(name,detail,count);list.appendChild(row);
+  });
+  $('mapCurrentLocation').textContent='当前旅程 '+discoveriesFound.size+' / '+DISCOVERY_POINTS.length+' · 累计经验 '+expeditionProfile.xp.toLocaleString('zh-CN')+' XP';
+}
+function openWorldMap(){
+  if(state!=='playing')return;
+  mapReturnState=state;stopPlayerMotion();state='map';renderWorldMap();$('worldMapScreen').classList.remove('hidden');
+}
+function closeWorldMap(){
+  if(state!=='map')return;
+  stopPlayerMotion();state=mapReturnState==='playing'?'playing':'paused';$('worldMapScreen').classList.add('hidden');
 }
 function clearDrivingInput() {
   Object.keys(input).forEach(k=>{if(k!=='stick')input[k]=false;});
@@ -849,9 +942,14 @@ function updateHud() {
   $('timeValue').textContent=fmtTime(elapsed);
   $('speedValue').textContent=String(Math.round(Math.abs(speed)*3.6));
   $('scoreValue').textContent=Math.floor(score).toLocaleString('zh-CN');
-  $('checkpointValue').textContent='检查点 '+checkpointIndex+' / 6';
-  if($('discoveryValue'))$('discoveryValue').textContent='景点 '+discoveriesFound.size+' / '+DISCOVERY_POINTS.length;
-  if($('regionValue'))$('regionValue').textContent=regionForPosition(playerPosition.z);
+  $('checkpointValue').textContent='路线节点 '+checkpointIndex+' / 6';
+  if($('discoveryValue'))$('discoveryValue').textContent='观察点 '+discoveriesFound.size+' / '+DISCOVERY_POINTS.length;
+  const currentRegion=regionForPosition(playerPosition.z);
+  if($('regionValue'))$('regionValue').textContent=currentRegion;
+  if(activeRegion&&currentRegion!==activeRegion&&state==='playing'){
+    playDiscoverySound();setToast('进入新区域：'+currentRegion);
+  }
+  activeRegion=currentRegion;
   if($('activityValue'))$('activityValue').textContent=activityMode==='free'?'自由探索':'山谷巡游';
   const next=getNextDiscovery();
   if($('objectiveValue')){
@@ -871,6 +969,7 @@ function resetRun() {
   discoveriesFound.clear();
   for(const point of DISCOVERY_POINTS)if(point.ring)point.ring.material=materials['Discovery beacon light'];
   playerPosition.x=routeX(START_Z);playerPosition.z=START_Z;
+  activeRegion=regionForPosition(START_Z);
   trickRoot.rotation.set(0,0,0);
   playerRoot.position.copyFrom(V(playerPosition.x,terrainHeight(playerPosition.x,START_Z)+.5,START_Z));
   playerRoot.rotationQuaternion=B.Quaternion.Identity();
@@ -893,7 +992,7 @@ function startGame() {
   $('menuScreen').classList.add('hidden');
   $('pauseScreen').classList.add('hidden');
   $('finishScreen').classList.add('hidden');
-  $('journalScreen').classList.add('hidden');
+  $('journalScreen').classList.add('hidden');$('worldMapScreen').classList.add('hidden');
   $('hud').classList.remove('hidden');
   setToast('出发 · 探索阿尔卑斯山谷');
 }
@@ -911,7 +1010,7 @@ function resumeGame() {
 function returnToMenu() {
   state='menu';$('hud').classList.add('hidden');
   $('pauseScreen').classList.add('hidden');$('finishScreen').classList.add('hidden');
-  $('journalScreen').classList.add('hidden');
+  $('journalScreen').classList.add('hidden');$('worldMapScreen').classList.add('hidden');
   $('menuScreen').classList.remove('hidden');
   resetRun();
 }
@@ -1029,7 +1128,7 @@ function setupControls() {
     if(k==='w'||k==='arrowup')input.forward=true;
     if(k==='s'||k==='arrowdown')input.reverse=true;
     if(k==='shift')input.boost=true;
-    if((k==='p'||k==='escape')&&!e.repeat){if(state==='playing')pauseGame();else if(state==='paused')resumeGame();else if(state==='journal')closeJournal();}
+    if((k==='p'||k==='escape')&&!e.repeat){if(state==='playing')pauseGame();else if(state==='paused')resumeGame();else if(state==='journal')closeJournal();else if(state==='map')closeWorldMap();}
     if(k==='1'||k==='2'||k==='3'){
       selectedMode=k==='1'?'bike':k==='2'?'snow':'tour';
       if(state==='playing')setModeVisibility(selectedMode);
@@ -1052,6 +1151,8 @@ function setupControls() {
   $('pauseButton').addEventListener('click',pauseGame);
   $('journalButton').addEventListener('click',openJournal);
   $('journalCloseButton').addEventListener('click',closeJournal);
+  $('mapButton').addEventListener('click',openWorldMap);
+  $('mapCloseButton').addEventListener('click',closeWorldMap);
   $('resumeButton').addEventListener('click',resumeGame);
   $('restartButton').addEventListener('click',startGame);
   $('againButton').addEventListener('click',startGame);
