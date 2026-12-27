@@ -26,7 +26,7 @@ const MODES = {
   tour: { name: '山谷接驳车', max: 8, accel: 4.2, turn: 0.66, grip: 12.0 }
 };
 let engine, scene, camera, shadowGenerator;
-let havokInstance=null, terrainPhysics=null, playerPhysics=null, renderingPipeline=null;
+let havokInstance=null, terrainPhysics=null, playerPhysics=null, renderingPipeline=null, physicsEnabled=false;
 let sunLight=null, ambientLight=null;
 let riderRig={};
 let cloudNodes=[];
