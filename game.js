@@ -1,492 +1,652 @@
 (() => {
 'use strict';
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d', { alpha: false });
+
+const B = window.BABYLON;
 const $ = (id) => document.getElementById(id);
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const lerp = (a, b, t) => a + (b - a) * t;
+const canvas = $('gameCanvas');
+const START_Z = -1740;
+const FINISH_Z = 1780;
+const CHECKPOINT_Z = [-1160, -580, 0, 580, 1160, 1600];
 const TAU = Math.PI * 2;
-const FINISH_Z = 4900;
-const CHECKPOINTS = [700, 1400, 2100, 2800, 3500, 4200];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const V = (x, y, z) => new B.Vector3(x, y, z);
+const C = (hex) => B.Color3.FromHexString(hex);
 const MODES = {
-  bike: { name: '山地车', max: 40, accel: 23, drag: 8.5, steer: 1.0, jump: 12.4, ground: '#4b4138', road: '#554b41' },
-  snow: { name: '雪地滑行', max: 37, accel: 20, drag: 7.0, steer: 1.2, jump: 13.2, ground: '#d8e7e9', road: '#b8d0d4' },
-  glide: { name: '幻翼滑翔', max: 44, accel: 17, drag: 5.0, steer: 0.88, jump: 10.8, ground: '#9ab1a7', road: '#758f86' }
+  bike: { name: '山地车', max: 33, accel: 17, turn: 1.5, grip: 6.0, jump: 9.8 },
+  snow: { name: '雪地滑行', max: 31, accel: 15, turn: 1.85, grip: 8.5, jump: 9.4 },
+  glide: { name: '幻翼滑翔', max: 39, accel: 12, turn: 1.2, grip: 2.5, jump: 8.4 }
 };
-let width = 0, height = 0, dpr = 1;
-let state = 'menu', selectedMode = 'bike', mode = 'bike';
-let elapsed = 0, score = 0, checkpoint = 0, toastLeft = 0, toastText = '';
-let lastFrame = 0, jumpWasDown = false, comboWasDown = false, trick = null;
-let bestTime = 0, lastHudTime = -1;
-const player = { z: 0, x: 0, y: 0, vy: 0, speed: 0, airtime: 0, lean: 0 };
-const input = { left: false, right: false, forward: false, reverse: false, jump: false, stick: 0 };
-const pointerControls = new Map();
+let engine, scene, camera, shadowGenerator;
+let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup;
+let wheelFront, wheelRear, playerMeshes = [];
+let mode = 'bike', selectedMode = 'bike', state = 'menu';
+let elapsed = 0, score = 0, checkpointIndex = 0;
+let heading = 0, speed = 0, jumpHeight = 0, verticalSpeed = 0, airtime = 0;
+let activeTrick = null, trickComboWasDown = false, jumpWasDown = false;
+let toastTimer = 0, lastFrame = 0, sceneTime = 0;
 let stickPointer = null;
-const checkpointToast = '通过检查点';
-const rand = (n, seed) => {
-  const x = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453123;
-  return x - Math.floor(x);
-};
-const routeX = (z) => Math.sin(z * 0.00125) * 13 + Math.sin(z * 0.0037) * 4.5 + Math.sin(z * 0.00043) * 8;
-const terrainY = (x, z) => 5 + Math.sin(z * 0.0018 + x * 0.009) * 2.4 + Math.sin(z * 0.004 + x * 0.017) * 1.1 + Math.cos(x * 0.013 - z * 0.002) * 1.5;
-function resize() {
-  const w = window.innerWidth, h = window.innerHeight;
-  dpr = Math.min(window.devicePixelRatio || 1, 1.55);
-  width = w; height = h;
-  canvas.width = Math.max(1, Math.floor(w * dpr));
-  canvas.height = Math.max(1, Math.floor(h * dpr));
-  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+const input = { left:false, right:false, forward:false, reverse:false, jump:false, stick:0 };
+const activePointers = new Map();
+const playerPosition = { x:0, z:START_Z };
+const materials = {};
+const isMobile = matchMedia('(pointer:coarse)').matches || innerWidth < 760;
+
+function routeX(z) {
+  return Math.sin(z * 0.00155) * 178 + Math.sin(z * 0.0038) * 42 + Math.sin(z * 0.00048) * 86;
 }
-window.addEventListener('resize', resize, { passive: true });
-resize();
-function setToast(text) {
-  toastText = text;
-  toastLeft = 1.7;
-  $('toast').textContent = text;
+function terrainHeight(x, z) {
+  const ridgeA = Math.sin((x + z * 0.29) * 0.0022) * 42;
+  const ridgeB = Math.cos((z - x * 0.37) * 0.0031) * 25;
+  const ridgeC = Math.sin(x * 0.0057 + z * 0.0034) * 11;
+  const shoulder = Math.sin(x * 0.0011 + 1.2) * 19;
+  const valleyCut = Math.abs(x - routeX(z)) * 0.012;
+  const broadSlope = 98 - z * 0.037;
+  const peakA = 95 * Math.exp(-(((x + 980) ** 2) / 470000 + ((z + 560) ** 2) / 530000));
+  const peakB = 78 * Math.exp(-(((x - 1120) ** 2) / 540000 + ((z + 1050) ** 2) / 600000));
+  const peakC = 48 * Math.exp(-(((x - 650) ** 2) / 480000 + ((z - 620) ** 2) / 500000));
+  return clamp(broadSlope + ridgeA + ridgeB + ridgeC + shoulder + peakA + peakB + peakC - valleyCut, 8, 315);
+}
+function mat(name, hex, roughness = 0.82, metallic = 0) {
+  const m = new B.StandardMaterial(name, scene);
+  m.diffuseColor = C(hex);
+  m.specularColor = new B.Color3(0.12,0.14,0.15);
+  m.specularPower = 48;
+  m.roughness = roughness;
+  m.metallic = metallic;
+  materials[name] = m;
+  return m;
+}
+function box(name, parent, pos, scale, material, rotation = null) {
+  const m = B.MeshBuilder.CreateBox(name, { width:scale[0], height:scale[1], depth:scale[2] }, scene);
+  m.parent = parent;
+  m.position = V(pos[0],pos[1],pos[2]);
+  m.scaling = V(1,1,1);
+  m.material = material;
+  if (rotation) m.rotation = V(rotation[0],rotation[1],rotation[2]);
+  m.isPickable = false;
+  return m;
+}
+function sphere(name, parent, pos, scale, material, segments = 16) {
+  const m = B.MeshBuilder.CreateSphere(name,{diameter:1,segments},scene);
+  m.parent = parent;
+  m.position = V(pos[0],pos[1],pos[2]);
+  m.scaling = V(scale[0],scale[1],scale[2]);
+  m.material = material;
+  m.isPickable = false;
+  return m;
+}
+function tube(name, parent, points, radius, material, tessellation = 8) {
+  const m = B.MeshBuilder.CreateTube(name,{path:points.map(p=>V(p[0],p[1],p[2])),radius,tessellation,cap:B.Mesh.CAP_ALL},scene);
+  m.parent = parent;
+  m.material = material;
+  m.isPickable = false;
+  return m;
+}
+function makeTerrain() {
+  const segments = isMobile ? 128 : 160;
+  const half = 2000, size = 4000, step = size / segments;
+  const positions = [], indices = [], colors = [], normals = [];
+  for (let iz=0; iz<=segments; iz++) {
+    for (let ix=0; ix<=segments; ix++) {
+      const x=-half+ix*step, z=-half+iz*step, h=terrainHeight(x,z);
+      positions.push(x,h,z);
+      const grain = Math.sin(x*.011+z*.007)*.022 + Math.sin(x*.037-z*.029)*.009;
+      let rgb;
+      if (h>178) rgb=[.88+grain,.94+grain,.97+grain];
+      else if(h>135) rgb=[.75+grain,.84+grain,.88+grain];
+      else if(h>96) rgb=[.57+grain,.66+grain,.65+grain];
+      else if(h>52) rgb=[.39+grain,.55+grain,.43+grain];
+      else rgb=[.28+grain,.42+grain,.32+grain];
+      colors.push(clamp(rgb[0],0,1),clamp(rgb[1],0,1),clamp(rgb[2],0,1),1);
+    }
+  }
+  const row=segments+1;
+  for(let z=0;z<segments;z++) for(let x=0;x<segments;x++) {
+    const a=z*row+x,b=a+1,c=a+row,d=c+1;
+    indices.push(a,c,b,b,c,d);
+  }
+  B.VertexData.ComputeNormals(positions,indices,normals);
+  const vd=new B.VertexData();
+  vd.positions=positions; vd.indices=indices; vd.normals=normals; vd.colors=colors;
+  const terrain=new B.Mesh('Alpine terrain',scene);
+  vd.applyToMesh(terrain,false);
+  const terrainMat=mat('Terrain vertex material','#ffffff',1);
+  terrainMat.useVertexColors=true;
+  terrainMat.specularColor=new B.Color3(.025,.03,.035);
+  terrain.material=terrainMat;
+  terrain.receiveShadows=true;
+  terrain.isPickable=false;
+  return terrain;
+}
+function makeTrail() {
+  const left=[],right=[];
+  const steps=500;
+  for(let i=0;i<=steps;i++){
+    const z=-1900+(3700*i/steps), cx=routeX(z), w=10.5+Math.sin(i*.16)*1.0;
+    left.push(V(cx-w,terrainHeight(cx-w,z)+.55,z));
+    right.push(V(cx+w,terrainHeight(cx+w,z)+.55,z));
+  }
+  const road=B.MeshBuilder.CreateRibbon('Winding alpine trail',{pathArray:[left,right],sideOrientation:B.Mesh.DOUBLESIDE},scene);
+  const roadMat=mat('Trail surface','#655a4c',.95);
+  roadMat.diffuseColor=C('#655a4c');
+  road.material=roadMat;
+  road.receiveShadows=true;
+  const edgeL=[],edgeR=[];
+  for(let i=0;i<=steps;i++){
+    const z=-1900+(3700*i/steps),cx=routeX(z),w=11.1;
+    edgeL.push(V(cx-w,terrainHeight(cx-w,z)+.7,z));
+    edgeR.push(V(cx+w,terrainHeight(cx+w,z)+.7,z));
+  }
+  const edgeMat=mat('Trail edge','#c5c3ad',.8);
+  const e1=B.MeshBuilder.CreateTube('Trail left edge',{path:edgeL,radius:.12,tessellation:5},scene);
+  const e2=B.MeshBuilder.CreateTube('Trail right edge',{path:edgeR,radius:.12,tessellation:5},scene);
+  e1.material=edgeMat;e2.material=edgeMat;
+  return road;
+}
+function seeded(n,seed=1){
+  const x=Math.sin(n*127.1+seed*311.7)*43758.5453123;
+  return x-Math.floor(x);
+}
+function makeForest() {
+  const trunkMat=mat('Pine bark','#594738',1);
+  const pineMatA=mat('Pine dark','#214b3b',1);
+  const pineMatB=mat('Pine light','#34664d',1);
+  const trunk=B.MeshBuilder.CreateCylinder('Tree trunk source',{height:7,diameter:.65,tessellation:7},scene);
+  trunk.material=trunkMat; trunk.position.y=-1200; trunk.isPickable=false;
+  const pine1=B.MeshBuilder.CreateCylinder('Tree lower source',{height:10,diameterTop:.05,diameterBottom:8.5,tessellation:8},scene);
+  pine1.material=pineMatA;pine1.position.y=-1200;pine1.isPickable=false;
+  const pine2=B.MeshBuilder.CreateCylinder('Tree upper source',{height:9,diameterTop:.02,diameterBottom:6.2,tessellation:8},scene);
+  pine2.material=pineMatB;pine2.position.y=-1200;pine2.isPickable=false;
+  const pine3=B.MeshBuilder.CreateCylinder('Tree crown source',{height:7,diameterTop:0,diameterBottom:4.1,tessellation:8},scene);
+  pine3.material=pineMatA;pine3.position.y=-1200;pine3.isPickable=false;
+  let made=0, tries=0;
+  while(made<(isMobile?270:430) && tries<1800) {
+    tries++;
+    const x=-1880+seeded(tries,5)*3760;
+    const z=-1880+seeded(tries,12)*3760;
+    const y=terrainHeight(x,z);
+    if(y<23||y>158||Math.abs(x-routeX(z))<72) continue;
+    const s=.72+seeded(tries,22)*.62;
+    const trunkI=trunk.createInstance('Pine trunk '+made);
+    trunkI.position=V(x,y+3.5*s,z);trunkI.scaling=V(s,s,s);
+    const p1=pine1.createInstance('Pine lower '+made);
+    p1.position=V(x,y+8*s,z);p1.scaling=V(s,s,s);
+    const p2=pine2.createInstance('Pine middle '+made);
+    p2.position=V(x,y+13*s,z);p2.scaling=V(s,s,s);
+    const p3=pine3.createInstance('Pine crown '+made);
+    p3.position=V(x,y+18*s,z);p3.scaling=V(s,s,s);
+    made++;
+  }
+  const rockMat=mat('Granite','#737c7b',.98);
+  const rockSource=B.MeshBuilder.CreateIcoSphere('Rock source',{radius:1,subdivisions:1},scene);
+  rockSource.material=rockMat;rockSource.position.y=-1200;rockSource.isPickable=false;
+  for(let i=0;i<(isMobile?100:180);i++){
+    const x=-1910+seeded(i,71)*3820,z=-1900+seeded(i,88)*3800;
+    if(Math.abs(x-routeX(z))<28) continue;
+    const y=terrainHeight(x,z), sc=2+seeded(i,99)*7;
+    const r=rockSource.createInstance('Granite boulder '+i);
+    r.position=V(x,y+sc*.25,z);r.scaling=V(sc,sc*.55,sc*.82);r.rotation=V(seeded(i,33),seeded(i,44)*TAU,seeded(i,55));
+  }
+}
+function makeHutsAndRidges() {
+  const wood=mat('Lodge timber','#59483b'),roof=mat('Lodge roof','#33444a'),snow=mat('Roof snow','#dbe8e8'),ice=mat('Glacier blue','#8ebbc6',.3);
+  for(let i=0;i<12;i++){
+    const z=-1500+seeded(i,17)*2850;
+    const x=(i%2?1:-1)*(350+seeded(i,31)*540),y=terrainHeight(x,z);
+    const hut=new B.TransformNode('Mountain lodge '+i,scene);
+    box('Lodge body',hut,[0,3.1,0],[13,6,11],wood);
+    box('Lodge roof',hut,[0,6.7,0],[15,1.8,12],roof,[0,0,.08]);
+    box('Fresh snow roof',hut,[0,7.7,0],[14.5,.45,11.5],snow);
+    box('Lodge door',hut,[0,1.55,5.56],[2.1,3.1,.18],roof);
+    hut.position=V(x,y,z);
+  }
+  const ridgeMat=mat('Distant mountain','#607b83');
+  for(let i=0;i<24;i++){
+    const a=i/24*TAU, r=1870+seeded(i,82)*180;
+    const x=Math.cos(a)*r,z=Math.sin(a)*r,y=terrainHeight(x*.72,z*.72);
+    const peak=B.MeshBuilder.CreateCylinder('Distant alpine summit '+i,{height:180+seeded(i,93)*170,diameterTop:0,diameterBottom:170+seeded(i,13)*100,tessellation:7},scene);
+    peak.position=V(x,y+75,z);peak.rotation.y=seeded(i,45)*TAU;peak.material=ridgeMat;peak.isPickable=false;
+  }
+  for(let i=0;i<9;i++){
+    const z=-1450+i*360,x=routeX(z)+(i%2?25:-25),y=terrainHeight(x,z);
+    const pad=B.MeshBuilder.CreateBox('Alpine launch ramp '+i,{width:25,height:1.4,depth:19},scene);
+    pad.position=V(x,y+1.15,z+2);pad.rotation.x=.12;pad.material=ice;pad.isPickable=false;
+  }
+}
+function makeCheckpoints() {
+  const postMat=mat('Checkpoint ivory','#e4eee7',.4);
+  const accent=mat('Checkpoint mint','#a7e1c4',.35);
+  const finishMat=mat('Finish gold','#f1d18b',.3,.1);
+  CHECKPOINT_Z.forEach((z,i)=>{
+    const x=routeX(z),y=terrainHeight(x,z)+.8;
+    box('Checkpoint left '+i,sceneRoot,[x-13,y+6,z],[1.1,12,1.1],postMat);
+    box('Checkpoint right '+i,sceneRoot,[x+13,y+6,z],[1.1,12,1.1],postMat);
+    box('Checkpoint top '+i,sceneRoot,[x,y+12,z],[27,1.1,1.1],accent);
+    box('Checkpoint marker '+i,sceneRoot,[x,y+14.3,z],[8,1.5,.4],accent);
+  });
+  const x=routeX(FINISH_Z),y=terrainHeight(x,FINISH_Z)+.8;
+  box('Finish left',sceneRoot,[x-17,y+7,FINISH_Z],[1.5,14,1.5],finishMat);
+  box('Finish right',sceneRoot,[x+17,y+7,FINISH_Z],[1.5,14,1.5],finishMat);
+  box('Finish header',sceneRoot,[x,y+14,FINISH_Z],[35,1.5,1.5],finishMat);
+}
+let sceneRoot;
+function makeCharacter() {
+  playerRoot=new B.TransformNode('Player vehicle root',scene);
+  trickRoot=new B.TransformNode('Rider trick pivot',scene);
+  trickRoot.parent=playerRoot;
+  riderRoot=new B.TransformNode('Rider articulated model',scene);
+  riderRoot.parent=trickRoot;
+  const jacket=mat('Rider glacier jacket','#d4eee3',.5);
+  const darkJacket=mat('Rider jacket shadow','#4e8178',.55);
+  const pants=mat('Rider technical pants','#263943',.72);
+  const helmet=mat('Rider helmet','#e9d7a8',.28,.05);
+  const visor=mat('Helmet visor','#25343a',.18,.25);
+  const rubber=mat('Protective rubber','#182327',.9);
+  const metal=mat('Bike brushed alloy','#aabdc0',.28,.45);
+  const orange=mat('Frame orange accent','#d98a4b',.48);
+  const frameMat=mat('Bike frame pearl','#d6e9df',.4,.2);
+  const tireMat=mat('Bike tire rubber','#11191d',.95);
+  const rimMat=mat('Bike wheel rim','#c4d4d2',.28,.48);
+  const boardMat=mat('Snowboard graphite','#243942',.3,.22);
+  const boardTop=mat('Snowboard top','#d5e7e2',.5);
+  const wingMat=mat('Wing suit fabric','#c39c65',.85);
+  sphere('Rider torso',riderRoot,[0,1.72,-.03],[.72,.98,.53],jacket,24).rotation.x=-.24;
+  sphere('Rider chest panel',riderRoot,[0,1.77,.245],[.47,.52,.12],darkJacket,16);
+  sphere('Rider head',riderRoot,[0,2.57,.09],[.43,.46,.4],pants,20);
+  sphere('Helmet shell',riderRoot,[0,2.68,.03],[.53,.38,.48],helmet,20);
+  box('Helmet visor',riderRoot,[0,2.58,.42],[.39,.12,.06],visor);
+  box('Helmet peak',riderRoot,[0,2.5,.43],[.48,.07,.23],helmet);
+  box('Rider backpack',riderRoot,[0,1.78,-.39],[.43,.57,.24],rubber);
+  box('Backpack flap',riderRoot,[0,2.05,-.4],[.35,.12,.25],orange);
+  tube('Left upper arm',riderRoot,[[-.3,2.02,.02],[-.56,1.88,.25],[-.64,1.5,.55]],.13,jacket,10);
+  tube('Right upper arm',riderRoot,[[.3,2.02,.02],[.56,1.88,.25],[.64,1.5,.55]],.13,jacket,10);
+  sphere('Left glove',riderRoot,[-.64,1.47,.58],[.2,.16,.19],rubber);
+  sphere('Right glove',riderRoot,[.64,1.47,.58],[.2,.16,.19],rubber);
+  tube('Left thigh',riderRoot,[[-.2,1.12,-.1],[-.28,.78,.14],[-.25,.47,.24]],.18,pants,10);
+  tube('Right thigh',riderRoot,[[.2,1.12,-.1],[.28,.78,.14],[.25,.47,.24]],.18,pants,10);
+  tube('Left shin guard',riderRoot,[[-.25,.48,.24],[-.29,.27,.38],[-.3,.2,.55]],.13,darkJacket,10);
+  tube('Right shin guard',riderRoot,[[.25,.48,.24],[.29,.27,.38],[.3,.2,.55]],.13,darkJacket,10);
+  sphere('Left boot',riderRoot,[-.3,.18,.62],[.26,.16,.38],rubber);
+  sphere('Right boot',riderRoot,[.3,.18,.62],[.26,.16,.38],rubber);
+
+  bikeGroup=new B.TransformNode('Mountain bike assembly',scene);bikeGroup.parent=trickRoot;
+  wheelFront=B.MeshBuilder.CreateTorus('Front bicycle tire',{diameter:1.15,thickness:.105,tessellation:28},scene);
+  wheelRear=B.MeshBuilder.CreateTorus('Rear bicycle tire',{diameter:1.15,thickness:.105,tessellation:28},scene);
+  [wheelFront,wheelRear].forEach((w,i)=>{w.parent=bikeGroup;w.rotation.z=Math.PI/2;w.position=V(0,.62,i===0?1.0:-.86);w.material=tireMat;w.isPickable=false;});
+  const rimF=B.MeshBuilder.CreateTorus('Front alloy rim',{diameter:.92,thickness:.032,tessellation:24},scene);
+  const rimR=B.MeshBuilder.CreateTorus('Rear alloy rim',{diameter:.92,thickness:.032,tessellation:24},scene);
+  [rimF,rimR].forEach((w,i)=>{w.parent=bikeGroup;w.rotation.z=Math.PI/2;w.position=V(0,.62,i===0?1.0:-.86);w.material=rimMat;});
+  const hubMat=metal;
+  sphere('Front wheel hub',bikeGroup,[0,.62,1],[.18,.18,.18],hubMat);
+  sphere('Rear wheel hub',bikeGroup,[0,.62,-.86],[.18,.18,.18],hubMat);
+  tube('Bike main frame',bikeGroup,[[0,.62,-.86],[0,1.0,-.2],[0,.62,1.0],[0,.62,-.86]],.055,frameMat);
+  tube('Bike seat stay',bikeGroup,[[0,.62,-.86],[0,1.0,-.2]],.045,orange);
+  tube('Bike top tube',bikeGroup,[[0,1.0,-.2],[0,1.16,.44]],.05,frameMat);
+  tube('Bike down tube',bikeGroup,[[0,.62,1.0],[0,1.16,.44]],.06,orange);
+  tube('Bike front fork',bikeGroup,[[0,.62,1.0],[0,1.72,1.16]],.045,metal);
+  tube('Bike handlebar',bikeGroup,[[-.43,1.74,1.16],[0,1.74,1.16],[.43,1.74,1.16]],.045,rubber);
+  tube('Bike saddle post',bikeGroup,[[0,.99,-.2],[0,1.42,-.3]],.04,metal);
+  box('Bike saddle',bikeGroup,[0,1.43,-.34],[.35,.09,.55],rubber);
+  sphere('Bike crank',bikeGroup,[0,.58,-.05],[.16,.16,.16],metal);
+  tube('Bike pedal left',bikeGroup,[[-.26,.47,-.05],[-.42,.47,-.05]],.045,rubber);
+  tube('Bike pedal right',bikeGroup,[[.26,.69,-.05],[.42,.69,-.05]],.045,rubber);
+
+  snowGroup=new B.TransformNode('Snow equipment',scene);snowGroup.parent=trickRoot;
+  box('Left freeride ski',snowGroup,[-.31,.08,.15],[.22,.12,2.8],boardMat,[0,0,-.025]);
+  box('Right freeride ski',snowGroup,[.31,.08,.15],[.22,.12,2.8],boardMat,[0,0,.025]);
+  box('Left ski top',snowGroup,[-.31,.15,.15],[.15,.025,2.55],boardTop);
+  box('Right ski top',snowGroup,[.31,.15,.15],[.15,.025,2.55],boardTop);
+  box('Snow binding left',snowGroup,[-.31,.23,.1],[.19,.13,.42],orange);
+  box('Snow binding right',snowGroup,[.31,.23,.1],[.19,.13,.42],orange);
+
+  glideGroup=new B.TransformNode('Wingsuit equipment',scene);glideGroup.parent=trickRoot;
+  box('Left wingsuit membrane',glideGroup,[-.88,1.58,.04],[1.22,.055,.78],wingMat,[0,0,-.18]);
+  box('Right wingsuit membrane',glideGroup,[.88,1.58,.04],[1.22,.055,.78],wingMat,[0,0,.18]);
+  tube('Left wing leading edge',glideGroup,[[-.26,1.96,.1],[-1.47,1.64,.08]],.035,helmet);
+  tube('Right wing leading edge',glideGroup,[[.26,1.96,.1],[1.47,1.64,.08]],.035,helmet);
+
+  playerMeshes=[riderRoot,bikeGroup,snowGroup,glideGroup];
+  [wheelFront,wheelRear,rimF,rimR].forEach(m=>{if(shadowGenerator)shadowGenerator.addShadowCaster(m);});
+  setModeVisibility('bike');
+}
+function setModeVisibility(next) {
+  mode=next;
+  if(bikeGroup)bikeGroup.setEnabled(next==='bike');
+  if(snowGroup)snowGroup.setEnabled(next==='snow');
+  if(glideGroup)glideGroup.setEnabled(next==='glide');
+  document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===next));
+  document.querySelectorAll('[data-select-mode]').forEach(b=>b.classList.toggle('selected',b.dataset.selectMode===next));
+  $('modeName').textContent=MODES[next].name;
+}
+function buildScene() {
+  scene=new B.Scene(engine);
+  scene.clearColor=new B.Color4(.58,.76,.84,1);
+  scene.fogMode=B.Scene.FOGMODE_EXP2;
+  scene.fogDensity=.00023;
+  scene.fogColor=C('#b8cbd0');
+  scene.ambientColor=C('#667a7a');
+  scene.imageProcessingConfiguration.toneMappingEnabled=true;
+  scene.imageProcessingConfiguration.toneMappingType=B.ImageProcessingConfiguration.TONEMAPPING_ACES;
+  scene.imageProcessingConfiguration.exposure=1.15;
+  scene.imageProcessingConfiguration.contrast=1.12;
+
+  const hemi=new B.HemisphericLight('Alpine ambient',V(0,1,0),scene);
+  hemi.intensity=.78;
+  hemi.diffuse=C('#dce9e8');hemi.groundColor=C('#59665d');
+  const sun=new B.DirectionalLight('Alpine sun',V(-.48,-1,.34),scene);
+  sun.position=V(380,650,-480);sun.intensity=2.05;sun.diffuse=C('#fff0d7');
+  if(B.ShadowGenerator){
+    shadowGenerator=new B.ShadowGenerator(isMobile?1024:1536,sun);
+    shadowGenerator.useBlurExponentialShadowMap=true;
+    shadowGenerator.blurKernel=16;
+    shadowGenerator.bias=.0005;
+  }
+  camera=new B.UniversalCamera('Third person chase camera',V(0,170,START_Z-100),scene);
+  camera.fov=.84;camera.minZ=.15;camera.maxZ=6500;
+  camera.setTarget(V(0,80,START_Z+8));
+  camera.inputs.clear();
+  sceneRoot=new B.TransformNode('World structures',scene);
+  const terrain=makeTerrain();
+  makeTrail();
+  makeForest();
+  makeHutsAndRidges();
+  makeCheckpoints();
+  makeCharacter();
+  if(shadowGenerator){
+    for(const m of playerMeshes){
+      if(m.getChildMeshes) m.getChildMeshes().forEach(x=>shadowGenerator.addShadowCaster(x));
+    }
+  }
+  terrain.receiveShadows=true;
+  return scene;
+}
+function setToast(message) {
+  $('toast').textContent=message;
   $('toast').classList.add('show');
+  toastTimer=1.85;
 }
-function formatTime(t) {
-  const m = Math.floor(t / 60);
-  const s = (t % 60).toFixed(1).padStart(4, '0');
-  return String(m).padStart(2, '0') + ':' + s;
+function fmtTime(t) {
+  const m=Math.floor(t/60),s=(t%60).toFixed(1).padStart(4,'0');
+  return String(m).padStart(2,'0')+':'+s;
 }
-function setMode(next) {
-  if (!MODES[next]) return;
-  mode = next;
-  document.querySelectorAll('[data-live-mode]').forEach((b) => b.classList.toggle('active', b.dataset.liveMode === next));
-  document.querySelectorAll('[data-menu-mode]').forEach((b) => b.classList.toggle('selected', b.dataset.menuMode === next));
-  setToast(MODES[next].name + '模式');
+function updateHud() {
+  $('timeValue').textContent=fmtTime(elapsed);
+  $('speedValue').textContent=String(Math.round(Math.abs(speed)*3.6));
+  $('scoreValue').textContent=Math.floor(score).toLocaleString('zh-CN');
+  $('checkpointValue').textContent='检查点 '+checkpointIndex+' / 6';
+  $('progressFill').style.width=clamp((playerPosition.z-START_Z)/(FINISH_Z-START_Z)*100,0,100)+'%';
 }
-function resetGame() {
-  elapsed = 0; score = 0; checkpoint = 0; lastHudTime = -1;
-  player.z = 0; player.x = 0; player.y = 0; player.vy = 0; player.speed = 0; player.airtime = 0; player.lean = 0;
-  jumpWasDown = false; comboWasDown = false; trick = null;
-  Object.keys(input).forEach((k) => { if (k !== 'stick') input[k] = false; });
-  pointerControls.clear();
+function resetRun() {
+  elapsed=0;score=0;checkpointIndex=0;heading=0;speed=0;jumpHeight=0;verticalSpeed=0;airtime=0;
+  activeTrick=null;trickComboWasDown=false;jumpWasDown=false;
+  playerPosition.x=routeX(START_Z);playerPosition.z=START_Z;
+  trickRoot.rotation.set(0,0,0);
+  playerRoot.position=V(playerPosition.x,terrainHeight(playerPosition.x,START_Z),START_Z);
+  playerRoot.rotation.y=0;
+  Object.keys(input).forEach(k=>{if(k!=='stick')input[k]=false;});
+  activePointers.clear();input.stick=0;
   updateHud();
 }
 function startGame() {
-  resetGame();
-  mode = selectedMode;
-  document.querySelectorAll('[data-live-mode]').forEach((b) => b.classList.toggle('active', b.dataset.liveMode === mode));
-  state = 'playing';
-  $('menu').classList.add('hidden');
-  $('pause').classList.add('hidden');
-  $('finish').classList.add('hidden');
+  resetRun();
+  setModeVisibility(selectedMode);
+  state='playing';
+  $('menuScreen').classList.add('hidden');
+  $('pauseScreen').classList.add('hidden');
+  $('finishScreen').classList.add('hidden');
   $('hud').classList.remove('hidden');
-  setToast('出发！沿着山脊寻找自己的路线');
+  setToast('出发 · 探索阿尔卑斯山谷');
 }
 function pauseGame() {
-  if (state !== 'playing') return;
-  state = 'paused';
-  $('pause').classList.remove('hidden');
+  if(state!=='playing')return;
+  state='paused';$('pauseScreen').classList.remove('hidden');
 }
 function resumeGame() {
-  if (state !== 'paused') return;
-  state = 'playing';
-  $('pause').classList.add('hidden');
+  if(state!=='paused')return;
+  state='playing';$('pauseScreen').classList.add('hidden');
 }
-function returnMenu() {
-  state = 'menu';
-  $('hud').classList.add('hidden');
-  $('pause').classList.add('hidden');
-  $('finish').classList.add('hidden');
-  $('menu').classList.remove('hidden');
-  setMode(selectedMode);
+function returnToMenu() {
+  state='menu';$('hud').classList.add('hidden');
+  $('pauseScreen').classList.add('hidden');$('finishScreen').classList.add('hidden');
+  $('menuScreen').classList.remove('hidden');
+  resetRun();
 }
-function finishGame() {
-  state = 'finished';
-  try {
-    const key = 'ridgeline-standalone-best';
-    const old = Number(localStorage.getItem(key) || 0);
-    bestTime = old && old < elapsed ? old : elapsed;
-    localStorage.setItem(key, String(bestTime));
-  } catch (e) { bestTime = elapsed; }
-  $('resultTime').textContent = formatTime(elapsed);
-  $('resultScore').textContent = Math.floor(score).toLocaleString('zh-CN');
-  $('resultBest').textContent = formatTime(bestTime);
-  $('finish').classList.remove('hidden');
+function completeRun() {
+  state='finished';
+  let best=0;
+  try{
+    const key='ridgeline-babylon-best';
+    const old=Number(localStorage.getItem(key)||0);
+    best=old&&old<elapsed?old:elapsed;
+    localStorage.setItem(key,String(best));
+  }catch(e){best=elapsed;}
+  $('finalTime').textContent=fmtTime(elapsed);
+  $('finalScore').textContent=Math.floor(score).toLocaleString('zh-CN');
+  $('bestTime').textContent=fmtTime(best);
+  $('finishScreen').classList.remove('hidden');
 }
-function readSteer() {
-  return clamp((input.right ? 1 : 0) - (input.left ? 1 : 0) + input.stick, -1, 1);
+function inputSteer() {
+  return clamp((input.right?1:0)-(input.left?1:0)+input.stick,-1,1);
 }
-function update(dt) {
-  if (state !== 'playing') return;
-  dt = Math.min(dt, 0.04);
-  elapsed += dt;
-  const cfg = MODES[mode];
-  const steer = readSteer();
-  const jumpPressed = input.jump && !jumpWasDown;
-  jumpWasDown = input.jump;
-  const onGround = player.y <= 0.001;
-  const throttle = input.forward && !input.reverse;
-  const braking = input.reverse && !input.forward;
-  if (throttle) player.speed += cfg.accel * dt;
-  else if (braking) player.speed -= cfg.accel * 0.78 * dt;
-  else player.speed -= Math.sign(player.speed) * cfg.drag * dt;
-  player.speed = clamp(player.speed, -9, cfg.max);
-  const steerFactor = 0.7 + Math.min(Math.abs(player.speed) / 28, 0.8);
-  player.x += steer * cfg.steer * steerFactor * (2.5 + Math.abs(player.speed) * 0.72) * dt;
-  player.x *= Math.exp(-0.12 * dt);
-  player.x = clamp(player.x, -43, 43);
-  player.lean = lerp(player.lean, steer * 0.28, 1 - Math.exp(-dt * 8));
-  if (jumpPressed && onGround && player.speed > 1) {
-    player.vy = cfg.jump;
-    player.y = 0.02;
-    player.airtime = 0;
-    score += 10;
-    setToast('起跳！在空中再次组合按键施展特技');
+function updatePlayer(dt) {
+  const cfg=MODES[mode],steer=inputSteer();
+  const grounded=jumpHeight<=.015;
+  const jumpPressed=input.jump&&!jumpWasDown;
+  jumpWasDown=input.jump;
+  const forward=input.forward&&!input.reverse;
+  const reverse=input.reverse&&!input.forward;
+  if(forward)speed+=cfg.accel*dt;
+  else if(reverse)speed-=cfg.accel*.72*dt;
+  else speed*=Math.exp(-.3*dt);
+  speed=clamp(speed,-9,cfg.max);
+  heading+=steer*cfg.turn*(.35+Math.min(Math.abs(speed)/24,.9))*dt;
+  const fx=Math.sin(heading),fz=Math.cos(heading);
+  playerPosition.x+=fx*speed*dt;
+  playerPosition.z+=fz*speed*dt;
+  playerPosition.x=clamp(playerPosition.x,-1980,1980);
+  playerPosition.z=clamp(playerPosition.z,START_Z-50,FINISH_Z+20);
+  if(Math.abs(playerPosition.x-routeX(playerPosition.z))>28)speed*=Math.exp(-.78*dt);
+
+  if(grounded&&jumpPressed&&Math.abs(speed)>2){
+    verticalSpeed=cfg.jump;jumpHeight=.02;airtime=0;score+=10;
+    setToast('起跳 · 在空中重新组合按键施展特技');
   }
-  if (player.y > 0 || player.vy > 0) {
-    player.vy -= (mode === 'glide' ? 8.5 : 22) * dt;
-    player.y += player.vy * dt;
-    player.airtime += dt;
-    if (mode === 'glide' && player.vy < -4) player.vy = Math.max(player.vy, -4);
-    if (player.y <= 0) {
-      player.y = 0; player.vy = 0;
-      const airBonus = Math.round(Math.min(player.airtime, 4) * 35);
-      const trickBonus = trick && trick.done ? trick.points : 0;
-      score += 55 + airBonus + trickBonus;
-      setToast(trickBonus ? '漂亮落地！特技奖励 +' + trickBonus : '平稳着陆 · +' + (55 + airBonus) + ' 分');
-      player.airtime = 0; trick = null;
+  if(jumpHeight>0||verticalSpeed>0){
+    verticalSpeed-=(mode==='glide'?7.2:18)*dt;
+    jumpHeight+=verticalSpeed*dt;
+    airtime+=dt;
+    if(mode==='glide'&&verticalSpeed< -3.4)verticalSpeed=-3.4;
+    if(jumpHeight<=0){
+      jumpHeight=0;verticalSpeed=0;
+      const timeBonus=Math.round(Math.min(airtime,4)*55);
+      const trickBonus=activeTrick&&activeTrick.complete?activeTrick.points:0;
+      score+=80+timeBonus+trickBonus;
+      setToast(trickBonus?'特技完成 · 落地奖励 +'+(80+timeBonus+trickBonus):'平稳着陆 · +'+(80+timeBonus)+' 分');
+      airtime=0;activeTrick=null;trickRoot.rotation.set(0,0,0);
     }
   }
-  const comboActive = input.jump && (throttle || braking || Math.abs(steer) > 0.35);
-  const comboPressed = comboActive && !comboWasDown;
-  comboWasDown = comboActive;
-  if (!onGround && player.y > 0.4 && comboPressed && !trick) {
-    let name = '侧身翻转', points = 180;
-    if (throttle && Math.abs(steer) > 0.35) { name = '旋转空翻'; points = 360; }
-    else if (throttle) { name = '前空翻'; points = 240; }
-    else if (braking) { name = '后空翻'; points = 240; }
-    trick = { name: name, time: 0, points: points, done: false };
-    setToast(name + '！保持动作直到完成');
+  const combo=input.jump&&(forward||reverse||Math.abs(steer)>.35);
+  const comboPressed=combo&&!trickComboWasDown;
+  trickComboWasDown=combo;
+  if(!grounded&&jumpHeight>.35&&comboPressed&&!activeTrick){
+    let kind,points,axis,direction=1;
+    if(forward&&Math.abs(steer)>.35){kind='旋转空翻';points=360;axis='y';direction=Math.sign(steer);}
+    else if(forward){kind='前空翻';points=260;axis='x';}
+    else if(reverse){kind='后空翻';points=260;axis='x';direction=-1;}
+    else{kind='侧身翻转';points=190;axis='z';direction=Math.sign(steer)||1;}
+    activeTrick={kind,points,axis,direction,time:0,complete:false};
+    setToast(kind+' · 保持空中动作');
   }
-  if (trick && !trick.done) {
-    trick.time += dt;
-    if (trick.time >= 0.72) {
-      trick.done = true;
-      setToast(trick.name + '完成 · 落地获得 +' + trick.points + ' 分');
-    }
+  if(activeTrick&&!activeTrick.complete){
+    activeTrick.time+=dt;
+    const p=clamp(activeTrick.time/.72,0,1);
+    if(activeTrick.axis==='x')trickRoot.rotation.x=activeTrick.direction*p*TAU;
+    else if(activeTrick.axis==='z')trickRoot.rotation.z=activeTrick.direction*p*TAU;
+    else{trickRoot.rotation.x=p*TAU;trickRoot.rotation.y=activeTrick.direction*p*TAU;}
+    if(p>=1){activeTrick.complete=true;setToast(activeTrick.kind+'完成 · 安全着陆可获得积分');}
   }
-  player.z += player.speed * dt;
-  if (player.z < 0) player.z = 0;
-  const offTrack = Math.abs(player.x) > 12;
-  if (offTrack) {
-    player.speed *= Math.exp(-1.25 * dt);
-    if (Math.abs(player.x) > 29 && Math.random() < dt * 1.5) setToast('偏离路线 · 回到雪道');
+  while(checkpointIndex<CHECKPOINT_Z.length&&playerPosition.z>=CHECKPOINT_Z[checkpointIndex]){
+    checkpointIndex++;score+=250;setToast('通过检查点 '+checkpointIndex+' / 6 · +250 分');
   }
-  while (checkpoint < CHECKPOINTS.length && player.z >= CHECKPOINTS[checkpoint]) {
-    checkpoint++;
-    score += 250;
-    setToast(checkpointToast + ' ' + checkpoint + ' / 6 · +250 分');
+  if(playerPosition.z>=FINISH_Z)completeRun();
+
+  const ground=terrainHeight(playerPosition.x,playerPosition.z);
+  playerRoot.position.x=playerPosition.x;
+  playerRoot.position.y=ground+1.08+jumpHeight;
+  playerRoot.position.z=playerPosition.z;
+  playerRoot.rotation.y=heading;
+  const bob=Math.sin(sceneTime*10)*Math.min(.035,Math.abs(speed)*.0012);
+  riderRoot.position.y=bob;
+  if(wheelFront&&mode==='bike'){
+    const roll=speed*dt/0.575;
+    wheelFront.rotate(B.Axis.X,roll,B.Space.LOCAL);
+    wheelRear.rotate(B.Axis.X,roll,B.Space.LOCAL);
   }
-  if (player.z >= FINISH_Z) finishGame();
+  const camOffset=V(-Math.sin(heading)*13,7.5+jumpHeight*.28,-Math.cos(heading)*15);
+  const desired=playerRoot.position.add(camOffset);
+  camera.position=B.Vector3.Lerp(camera.position,desired,1-Math.exp(-dt*3.4));
+  const look=playerRoot.position.add(V(Math.sin(heading)*3,1.8,Math.cos(heading)*5));
+  camera.setTarget(look);
   updateHud();
 }
-function updateHud() {
-  if (Math.abs(elapsed - lastHudTime) < 0.08) return;
-  lastHudTime = elapsed;
-  $('time').textContent = formatTime(elapsed);
-  $('speed').textContent = String(Math.max(0, Math.round(Math.abs(player.speed) * 3.6)));
-  $('score').textContent = Math.floor(score).toLocaleString('zh-CN');
-  $('checkpoint').textContent = '检查点 ' + checkpoint + ' / 6';
-  $('progress').style.width = clamp(player.z / FINISH_Z * 100, 0, 100) + '%';
-}
-function project(wx, wy, wz, camX, camY, camZ) {
-  const dz = wz - camZ;
-  if (dz < 3) return null;
-  const focal = height * 0.82;
-  const s = focal / dz;
-  return { x: width * 0.5 + (wx - camX) * s, y: height * 0.385 - (wy - camY) * s, s: s };
-}
-function polygon(points, fill, stroke, lineWidth) {
-  if (!points || points.some((p) => !p)) return;
-  ctx.beginPath();
-  ctx.moveTo(points[0].x, points[0].y);
-  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
-  ctx.closePath();
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lineWidth || 1; ctx.stroke(); }
-}
-function drawSky(t) {
-  const sky = ctx.createLinearGradient(0, 0, 0, height * 0.64);
-  sky.addColorStop(0, '#6ba0b5');
-  sky.addColorStop(0.52, '#bad0d0');
-  sky.addColorStop(1, '#e7e2d0');
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, width, height);
-  const sunX = width * 0.77, sunY = height * 0.14;
-  const glow = ctx.createRadialGradient(sunX, sunY, 2, sunX, sunY, Math.min(width, height) * 0.25);
-  glow.addColorStop(0, 'rgba(255,246,215,.55)');
-  glow.addColorStop(1, 'rgba(255,246,215,0)');
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, width, height * 0.55);
-  drawMountainLayer(height * 0.34, '#819da1', 0.85, 0.001);
-  drawMountainLayer(height * 0.405, '#526f76', 1.0, 0.0019);
-  drawMountainLayer(height * 0.47, '#405a5d', 0.72, 0.003);
-}
-function drawMountainLayer(base, color, amp, seed) {
-  ctx.beginPath(); ctx.moveTo(0, height * 0.62);
-  for (let x = 0; x <= width + 20; x += Math.max(16, width / 34)) {
-    const n = Math.sin(x * seed * 1800 + seed * 900) * 0.55 + Math.sin(x * seed * 4600 + 2) * 0.25 + Math.cos(x * seed * 8100) * 0.2;
-    const peak = Math.pow(Math.max(0, Math.sin(x * seed * 2500 + seed * 45)), 7) * 54 * amp;
-    ctx.lineTo(x, base - n * 24 * amp - peak);
-  }
-  ctx.lineTo(width, height * 0.62); ctx.closePath();
-  ctx.fillStyle = color; ctx.fill();
-}
-function drawTerrainAndRoad(camX, camY, camZ, t) {
-  const ground = ctx.createLinearGradient(0, height * 0.38, 0, height);
-  ground.addColorStop(0, mode === 'snow' ? '#a9c0bc' : '#526b57');
-  ground.addColorStop(1, mode === 'snow' ? '#d7dfd7' : '#263f35');
-  ctx.fillStyle = ground;
-  ctx.fillRect(0, height * 0.39, width, height * 0.61);
-  let previous = null;
-  for (let d = 760; d >= 8; d -= 16) {
-    const z1 = player.z + d, z2 = z1 + 16;
-    const c1 = routeX(z1), c2 = routeX(z2);
-    const hw1 = 11.5, hw2 = 11.5;
-    const a = project(c1 - 30, terrainY(c1 - 30, z1), z1, camX, camY, camZ);
-    const b = project(c1 - hw1, terrainY(c1 - hw1, z1) + 0.12, z1, camX, camY, camZ);
-    const c = project(c1 + hw1, terrainY(c1 + hw1, z1) + 0.12, z1, camX, camY, camZ);
-    const d1 = project(c1 + 30, terrainY(c1 + 30, z1), z1, camX, camY, camZ);
-    const e = project(c2 + 30, terrainY(c2 + 30, z2), z2, camX, camY, camZ);
-    const f = project(c2 + hw2, terrainY(c2 + hw2, z2) + 0.12, z2, camX, camY, camZ);
-    const g = project(c2 - hw2, terrainY(c2 - hw2, z2) + 0.12, z2, camX, camY, camZ);
-    const h = project(c2 - 30, terrainY(c2 - 30, z2), z2, camX, camY, camZ);
-    if (a && d1 && e && h) polygon([a, d1, e, h], ((Math.floor(z1 / 32) % 2) ? '#405d4b' : '#49674f'));
-    if (b && c && f && g) {
-      const roadColor = mode === 'snow' ? (((Math.floor(z1 / 24) % 2) ? '#d8e5e5' : '#c6d9db')) : mode === 'glide' ? '#879990' : (((Math.floor(z1 / 32) % 2) ? '#51483f' : '#5b5045'));
-      polygon([b, c, f, g], roadColor);
-      if (d < 230) {
-        const edgeL1 = project(c1 - hw1, terrainY(c1 - hw1, z1) + 0.2, z1, camX, camY, camZ);
-        const edgeL2 = project(c2 - hw2, terrainY(c2 - hw2, z2) + 0.2, z2, camX, camY, camZ);
-        const edgeR1 = project(c1 + hw1, terrainY(c1 + hw1, z1) + 0.2, z1, camX, camY, camZ);
-        const edgeR2 = project(c2 + hw2, terrainY(c2 + hw2, z2) + 0.2, z2, camX, camY, camZ);
-        if (edgeL1 && edgeL2) { ctx.strokeStyle = 'rgba(240,244,225,.6)'; ctx.lineWidth = Math.max(1, edgeL1.s * 0.65); ctx.beginPath(); ctx.moveTo(edgeL1.x, edgeL1.y); ctx.lineTo(edgeL2.x, edgeL2.y); ctx.stroke(); }
-        if (edgeR1 && edgeR2) { ctx.strokeStyle = 'rgba(240,244,225,.6)'; ctx.lineWidth = Math.max(1, edgeR1.s * 0.65); ctx.beginPath(); ctx.moveTo(edgeR1.x, edgeR1.y); ctx.lineTo(edgeR2.x, edgeR2.y); ctx.stroke(); }
-      }
-    }
-    if (d < 460 && Math.floor(z1 / 70) !== Math.floor(z2 / 70)) {
-      const m1 = project(c1, terrainY(c1, z1) + 0.22, z1, camX, camY, camZ);
-      const m2 = project(c2, terrainY(c2, z2) + 0.22, z2, camX, camY, camZ);
-      if (m1 && m2) { ctx.strokeStyle = 'rgba(252,247,222,.42)'; ctx.lineWidth = Math.max(1, m1.s * 0.12); ctx.beginPath(); ctx.moveTo(m1.x, m1.y); ctx.lineTo(m2.x, m2.y); ctx.stroke(); }
-    }
-    previous = [a, d1, e, h];
-  }
-}
-function drawTree(x, z, side, camX, camY, camZ) {
-  const y = terrainY(x, z), p = project(x, y, z, camX, camY, camZ);
-  if (!p || p.x < -100 || p.x > width + 100) return;
-  const size = p.s * (side ? 10 : 9);
-  const trunkH = size * 0.68;
-  ctx.fillStyle = '#59483a';
-  ctx.fillRect(p.x - size * 0.075, p.y - trunkH * 0.55, size * 0.15, trunkH * 0.62);
-  const green = mode === 'snow' ? '#345b52' : '#244d3c';
-  ctx.fillStyle = green;
-  ctx.beginPath(); ctx.moveTo(p.x, p.y - size * 2.55); ctx.lineTo(p.x - size * 0.92, p.y - size * 0.48); ctx.lineTo(p.x + size * 0.92, p.y - size * 0.48); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = mode === 'snow' ? '#b8d2d1' : '#3d7154';
-  ctx.beginPath(); ctx.moveTo(p.x, p.y - size * 2.0); ctx.lineTo(p.x - size * 0.64, p.y - size * 0.82); ctx.lineTo(p.x + size * 0.64, p.y - size * 0.82); ctx.closePath(); ctx.fill();
-}
-function drawScenery(camX, camY, camZ) {
-  const first = Math.floor((player.z + 20) / 34);
-  const last = Math.floor((player.z + 780) / 34);
-  for (let i = last; i >= first; i--) {
-    const z = i * 34 + rand(i, 1) * 25;
-    for (let side = -1; side <= 1; side += 2) {
-      const x = routeX(z) + side * (22 + rand(i, side + 8) * 30);
-      drawTree(x, z, side, camX, camY, camZ);
-    }
-  }
-  for (let i = 0; i < CHECKPOINTS.length; i++) {
-    const z = CHECKPOINTS[i];
-    if (z < player.z + 8 || z > player.z + 800) continue;
-    const center = routeX(z), ground = terrainY(center, z);
-    const left = project(center - 13, ground, z, camX, camY, camZ);
-    const right = project(center + 13, ground, z, camX, camY, camZ);
-    const topL = project(center - 13, ground + 11, z, camX, camY, camZ);
-    const topR = project(center + 13, ground + 11, z, camX, camY, camZ);
-    polygon([left, topL, topR, right], null, '#f4e6bd', 2.2);
-    if (topL && topR) {
-      ctx.strokeStyle = '#e8c987'; ctx.lineWidth = Math.max(1.2, topL.s * 0.9);
-      ctx.beginPath(); ctx.moveTo(topL.x, topL.y); ctx.lineTo(topR.x, topR.y); ctx.stroke();
-    }
-    const label = project(center, ground + 14, z, camX, camY, camZ);
-    if (label && label.s > 0.45) { ctx.fillStyle = '#f9eed6'; ctx.font = 'bold ' + clamp(label.s * 5, 8, 16) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('CP ' + (i + 1), label.x, label.y); }
-  }
-  const rampZs = [360, 1090, 1840, 2580, 3330, 4070];
-  for (let i = 0; i < rampZs.length; i++) {
-    const z = rampZs[i];
-    if (z < player.z + 5 || z > player.z + 420) continue;
-    const c = routeX(z), y = terrainY(c, z);
-    const p1 = project(c - 7, y, z, camX, camY, camZ);
-    const p2 = project(c + 7, y, z, camX, camY, camZ);
-    const p3 = project(c + 7, y + 3, z + 8, camX, camY, camZ);
-    const p4 = project(c - 7, y + 3, z + 8, camX, camY, camZ);
-    polygon([p1, p2, p3, p4], '#b6a27a', '#f0dfb6', 1);
-  }
-  if (FINISH_Z > player.z && FINISH_Z < player.z + 850) {
-    const z = FINISH_Z, c = routeX(z), y = terrainY(c, z);
-    const l = project(c - 17, y, z, camX, camY, camZ), r = project(c + 17, y, z, camX, camY, camZ);
-    const tl = project(c - 17, y + 13, z, camX, camY, camZ), tr = project(c + 17, y + 13, z, camX, camY, camZ);
-    polygon([l, tl, tr, r], null, '#f2d58e', 3);
-    if (tl && tr) { ctx.strokeStyle = '#f2d58e'; ctx.lineWidth = Math.max(2, tl.s * 1.4); ctx.beginPath(); ctx.moveTo(tl.x, tl.y); ctx.lineTo(tr.x, tr.y); ctx.stroke(); }
-  }
-}
-function drawPlayer(t) {
-  const px = width * 0.5 - player.x * Math.min(3.0, width / 300);
-  const py = height * (height < 540 ? 0.80 : 0.77) + player.y * -Math.min(8, height * 0.009);
-  const scale = clamp(Math.min(width, height) / 680, 0.65, 1.18);
-  ctx.save();
-  ctx.translate(px, py);
-  let rot = -player.lean;
-  if (trick && !trick.done) {
-    const q = clamp(trick.time / 0.72, 0, 1);
-    if (trick.name === '前空翻') rot += q * TAU;
-    else if (trick.name === '后空翻') rot -= q * TAU;
-    else rot += Math.sin(q * Math.PI * 2) * 0.9;
-  }
-  ctx.rotate(rot);
-  ctx.scale(scale, scale);
-  const bob = Math.sin(t * 12) * Math.min(1.8, Math.abs(player.speed) * 0.025);
-  ctx.translate(0, bob);
-  if (mode === 'glide') {
-    ctx.fillStyle = '#c8a66f';
-    ctx.beginPath(); ctx.moveTo(-12, -34); ctx.lineTo(-104, -80); ctx.lineTo(-64, -24); ctx.lineTo(0, -9); ctx.lineTo(64, -24); ctx.lineTo(104, -80); ctx.lineTo(12, -34); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = '#f3dfb7'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-98, -77); ctx.lineTo(0, -12); ctx.lineTo(98, -77); ctx.stroke();
-    ctx.fillStyle = '#263b3e'; ctx.fillRect(-8, -20, 16, 40);
-  } else if (mode === 'snow') {
-    ctx.strokeStyle = '#f3f7f4'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(-64, 8); ctx.lineTo(62, 18); ctx.moveTo(-54, 14); ctx.lineTo(72, 5); ctx.stroke();
-    ctx.strokeStyle = '#263f47'; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(-12, -33); ctx.lineTo(13, -5); ctx.stroke();
-    ctx.fillStyle = '#d9eee6'; ctx.beginPath(); ctx.ellipse(0, -42, 15, 23, -0.25, 0, TAU); ctx.fill();
-  } else {
-    ctx.strokeStyle = '#18272b'; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.arc(-32, 18, 23, 0, TAU); ctx.arc(36, 18, 23, 0, TAU); ctx.stroke();
-    ctx.strokeStyle = '#dce9df'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(-32, 18, 16, 0, TAU); ctx.arc(36, 18, 16, 0, TAU); ctx.stroke();
-    ctx.strokeStyle = '#d98b4e'; ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(-32, 18); ctx.lineTo(-4, -8); ctx.lineTo(36, 18); ctx.lineTo(8, 19); ctx.closePath(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-4, -8); ctx.lineTo(8, 19); ctx.moveTo(-4, -8); ctx.lineTo(4, -34); ctx.stroke();
-  }
-  ctx.strokeStyle = '#273b42'; ctx.lineWidth = 10; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(-8, -36); ctx.lineTo(-16, -6); ctx.lineTo(17, -1); ctx.stroke();
-  ctx.strokeStyle = '#d7eee4'; ctx.lineWidth = 13;
-  ctx.beginPath(); ctx.moveTo(-5, -37); ctx.lineTo(-12, -63); ctx.lineTo(8, -71); ctx.stroke();
-  ctx.strokeStyle = '#263b43'; ctx.lineWidth = 7;
-  ctx.beginPath(); ctx.moveTo(-12, -62); ctx.lineTo(-29, -40); ctx.moveTo(8, -68); ctx.lineTo(27, -46); ctx.stroke();
-  ctx.fillStyle = '#e5d6a7'; ctx.beginPath(); ctx.arc(8, -82, 13, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#253940'; ctx.fillRect(2, -83, 19, 5);
-  ctx.fillStyle = '#d98b4e'; ctx.fillRect(-5, -59, 13, 4);
-  ctx.restore();
-}
-function drawWorld(t) {
-  drawSky(t);
-  const camX = routeX(player.z) + player.x * 0.78;
-  const camY = 8 + player.y * 0.72;
-  const camZ = player.z - 16;
-  drawTerrainAndRoad(camX, camY, camZ, t);
-  drawScenery(camX, camY, camZ);
-  drawPlayer(t);
-  const shade = ctx.createLinearGradient(0, 0, 0, height);
-  shade.addColorStop(0, 'rgba(7,23,28,.02)');
-  shade.addColorStop(1, 'rgba(4,16,19,.28)');
-  ctx.fillStyle = shade; ctx.fillRect(0, 0, width, height);
-}
-function frame(now) {
-  const t = now / 1000;
-  const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.04) : 0;
-  lastFrame = now;
-  if (state === 'playing') update(dt);
-  else if (toastLeft > 0) { toastLeft -= dt; if (toastLeft <= 0) $('toast').classList.remove('show'); }
-  drawWorld(t);
-  requestAnimationFrame(frame);
-}
-function bindHold(button, key) {
-  const press = (e) => {
+function bindHold(button,key) {
+  const press=e=>{
     e.preventDefault();
-    pointerControls.set(e.pointerId, key);
-    input[key] = true;
-    button.classList.add('pressed');
-    try { button.setPointerCapture(e.pointerId); } catch (_) {}
+    activePointers.set(e.pointerId,key);input[key]=true;button.classList.add('pressed');
+    try{button.setPointerCapture(e.pointerId);}catch(_){}
   };
-  const release = (e) => {
-    if (pointerControls.get(e.pointerId) !== key) return;
-    pointerControls.delete(e.pointerId);
-    input[key] = Array.from(pointerControls.values()).includes(key);
-    button.classList.toggle('pressed', input[key]);
+  const release=e=>{
+    if(activePointers.get(e.pointerId)!==key)return;
+    activePointers.delete(e.pointerId);
+    input[key]=Array.from(activePointers.values()).includes(key);
+    button.classList.toggle('pressed',input[key]);
   };
-  button.addEventListener('pointerdown', press);
-  button.addEventListener('pointerup', release);
-  button.addEventListener('pointercancel', release);
-  button.addEventListener('lostpointercapture', release);
-  button.addEventListener('contextmenu', (e) => e.preventDefault());
+  button.addEventListener('pointerdown',press);
+  button.addEventListener('pointerup',release);
+  button.addEventListener('pointercancel',release);
+  button.addEventListener('lostpointercapture',release);
+  button.addEventListener('contextmenu',e=>e.preventDefault());
 }
-function bindControls() {
-  window.addEventListener('keydown', (e) => {
-    const k = e.key.toLowerCase();
-    if (['arrowleft','arrowright','arrowup','arrowdown',' '].includes(k)) e.preventDefault();
-    if (k === 'a' || k === 'arrowleft') input.left = true;
-    if (k === 'd' || k === 'arrowright') input.right = true;
-    if (k === 'w' || k === 'arrowup') input.forward = true;
-    if (k === 's' || k === 'arrowdown') input.reverse = true;
-    if (k === ' ' || k === 'spacebar') input.jump = true;
-    if (k === 'p' || k === 'escape') { if (!e.repeat) state === 'playing' ? pauseGame() : resumeGame(); }
-    if (k === '1') { selectedMode = 'bike'; if (state === 'playing') setMode('bike'); }
-    if (k === '2') { selectedMode = 'snow'; if (state === 'playing') setMode('snow'); }
-    if (k === '3') { selectedMode = 'glide'; if (state === 'playing') setMode('glide'); }
-  }, { passive: false });
-  window.addEventListener('keyup', (e) => {
-    const k = e.key.toLowerCase();
-    if (k === 'a' || k === 'arrowleft') input.left = false;
-    if (k === 'd' || k === 'arrowright') input.right = false;
-    if (k === 'w' || k === 'arrowup') input.forward = false;
-    if (k === 's' || k === 'arrowdown') input.reverse = false;
-    if (k === ' ' || k === 'spacebar') input.jump = false;
+function setupControls() {
+  window.addEventListener('keydown',e=>{
+    const k=e.key.toLowerCase();
+    if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
+    if(k==='a'||k==='arrowleft')input.left=true;
+    if(k==='d'||k==='arrowright')input.right=true;
+    if(k==='w'||k==='arrowup')input.forward=true;
+    if(k==='s'||k==='arrowdown')input.reverse=true;
+    if(k===' '||k==='spacebar')input.jump=true;
+    if((k==='p'||k==='escape')&&!e.repeat){if(state==='playing')pauseGame();else if(state==='paused')resumeGame();}
+    if(k==='1'||k==='2'||k==='3'){
+      selectedMode=k==='1'?'bike':k==='2'?'snow':'glide';
+      if(state==='playing')setModeVisibility(selectedMode);
+    }
+  },{passive:false});
+  window.addEventListener('keyup',e=>{
+    const k=e.key.toLowerCase();
+    if(k==='a'||k==='arrowleft')input.left=false;
+    if(k==='d'||k==='arrowright')input.right=false;
+    if(k==='w'||k==='arrowup')input.forward=false;
+    if(k==='s'||k==='arrowdown')input.reverse=false;
+    if(k===' '||k==='spacebar')input.jump=false;
   });
-  window.addEventListener('blur', () => {
-    Object.keys(input).forEach((k) => { if (k !== 'stick') input[k] = false; });
-    pointerControls.clear(); input.stick = 0; stickPointer = null;
+  window.addEventListener('blur',()=>{
+    Object.keys(input).forEach(k=>{if(k!=='stick')input[k]=false;});
+    activePointers.clear();input.stick=0;stickPointer=null;
   });
-  document.querySelectorAll('[data-menu-mode]').forEach((b) => b.addEventListener('click', () => {
-    selectedMode = b.dataset.menuMode;
-    setMode(selectedMode);
+  $('startButton').addEventListener('click',startGame);
+  $('pauseButton').addEventListener('click',pauseGame);
+  $('resumeButton').addEventListener('click',resumeGame);
+  $('restartButton').addEventListener('click',startGame);
+  $('againButton').addEventListener('click',startGame);
+  $('menuButton').addEventListener('click',returnToMenu);
+  $('finishMenuButton').addEventListener('click',returnToMenu);
+  document.querySelectorAll('[data-select-mode]').forEach(b=>b.addEventListener('click',()=>{
+    selectedMode=b.dataset.selectMode;
+    document.querySelectorAll('[data-select-mode]').forEach(x=>x.classList.toggle('selected',x===b));
   }));
-  document.querySelectorAll('[data-live-mode]').forEach((b) => b.addEventListener('click', () => {
-    selectedMode = b.dataset.liveMode; setMode(selectedMode);
+  document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{
+    selectedMode=b.dataset.mode;
+    setModeVisibility(selectedMode);
   }));
-  bindHold($('forwardBtn'), 'forward');
-  bindHold($('reverseBtn'), 'reverse');
-  bindHold($('jumpBtn'), 'jump');
-  const base = $('stick');
-  const knob = $('stickKnob');
-  const moveStick = (e) => {
-    const r = base.getBoundingClientRect();
-    const dx = e.clientX - (r.left + r.width / 2);
-    const max = r.width * 0.33;
-    input.stick = clamp(dx / max, -1, 1);
-    knob.style.transform = 'translate(calc(-50% + ' + clamp(dx, -max, max) + 'px), -50%)';
+  bindHold($('forwardBtn'),'forward');
+  bindHold($('reverseBtn'),'reverse');
+  bindHold($('jumpBtn'),'jump');
+  const base=$('stickBase'),knob=$('stickKnob');
+  const move=e=>{
+    const r=base.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),max=r.width*.34;
+    input.stick=clamp(dx/max,-1,1);
+    knob.style.left='calc(50% + '+clamp(dx,-max,max)+'px)';
   };
-  base.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); stickPointer = e.pointerId;
-    try { base.setPointerCapture(e.pointerId); } catch (_) {}
-    moveStick(e);
+  base.addEventListener('pointerdown',e=>{
+    e.preventDefault();stickPointer=e.pointerId;
+    try{base.setPointerCapture(e.pointerId);}catch(_){}
+    move(e);
   });
-  base.addEventListener('pointermove', (e) => { if (e.pointerId === stickPointer) moveStick(e); });
-  const endStick = (e) => { if (e.pointerId !== stickPointer) return; stickPointer = null; input.stick = 0; knob.style.transform = 'translate(-50%, -50%)'; };
-  base.addEventListener('pointerup', endStick);
-  base.addEventListener('pointercancel', endStick);
-  base.addEventListener('lostpointercapture', endStick);
-  $('startBtn').addEventListener('click', startGame);
-  $('pauseBtn').addEventListener('click', pauseGame);
-  $('resumeBtn').addEventListener('click', resumeGame);
-  $('restartBtn').addEventListener('click', startGame);
-  $('menuBtn').addEventListener('click', returnMenu);
-  $('againBtn').addEventListener('click', startGame);
-  $('finishMenuBtn').addEventListener('click', returnMenu);
+  base.addEventListener('pointermove',e=>{if(e.pointerId===stickPointer)move(e);});
+  const end=e=>{
+    if(e.pointerId!==stickPointer)return;
+    stickPointer=null;input.stick=0;knob.style.left='50%';
+  };
+  base.addEventListener('pointerup',end);
+  base.addEventListener('pointercancel',end);
+  base.addEventListener('lostpointercapture',end);
 }
-bindControls();
-setMode('bike');
-requestAnimationFrame(frame);
+function showError(error) {
+  console.error(error);
+  $('bootScreen').classList.add('hidden');
+  $('errorScreen').classList.remove('hidden');
+  const msg=error&&error.stack?error.stack:(error&&error.message?error.message:String(error));
+  $('errorText').textContent=msg.slice(0,1100);
+}
+async function boot() {
+  try {
+    if(!B)throw new Error('本地 Babylon.js 引擎未加载：请确认 vendor/babylon.js 已发布。');
+    if(!B.Engine.IsSupported())throw new Error('当前浏览器没有可用的 WebGL 图形加速，请在浏览器设置中启用硬件加速。');
+    $('bootText').textContent='初始化 Babylon.js 3D 图形引擎…';
+    engine=new B.Engine(canvas,true,{
+      preserveDrawingBuffer:false,
+      stencil:true,
+      antialias:true,
+      powerPreference:'high-performance',
+      disableWebGL2Support:false,
+      adaptToDeviceRatio:true
+    },true);
+    engine.setHardwareScalingLevel(isMobile?1.15:1);
+    $('bootText').textContent='生成阿尔卑斯山脉与连续雪道…';
+    buildScene();
+    setupControls();
+    resetRun();
+    $('bootText').textContent='完成角色模型、光照与碰撞路线…';
+    state='menu';
+    $('bootScreen').classList.add('hidden');
+    $('menuScreen').classList.remove('hidden');
+    engine.runRenderLoop(()=>{
+      const now=performance.now();
+      const dt=lastFrame?Math.min((now-lastFrame)/1000,.05):0;
+      lastFrame=now;sceneTime+=dt;
+      if(state==='playing') {
+        elapsed+=dt;
+        updatePlayer(dt);
+      } else if(playerRoot&&camera) {
+        const ground=terrainHeight(playerPosition.x,playerPosition.z);
+        const camOffset=V(-Math.sin(heading)*13,7.5,-Math.cos(heading)*15);
+        camera.position=B.Vector3.Lerp(camera.position,V(playerPosition.x,ground+1.08,playerPosition.z).add(camOffset),1-Math.exp(-dt*1.8));
+        camera.setTarget(V(playerPosition.x,ground+2,playerPosition.z+5));
+      }
+      if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').classList.remove('show');}
+      scene.render();
+    });
+    window.addEventListener('resize',()=>engine.resize(),{passive:true});
+    window.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='playing')pauseGame();});
+  } catch(error) {
+    showError(error);
+  }
+}
+window.addEventListener('error',e=>{
+  if($('errorScreen')&&!$('errorScreen').classList.contains('hidden'))return;
+  if(e.error)console.error(e.error);
+});
+boot();
 })();
