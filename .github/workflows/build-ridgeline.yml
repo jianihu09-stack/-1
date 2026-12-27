@@ -49,6 +49,27 @@ jobs:
           cp vendor/HavokPhysics_umd.js vendor/HavokPhysics.wasm site/vendor/
           cp vendor/models/mountain-biker.glb site/vendor/models/
           cp vendor/models/ASSET_LICENSES.md site/vendor/models/
+          # Pinned CC0 environment assets from a public, immutable source commit.
+          ASSET_COMMIT="df24e9752cc7fb62739c92a18c49e0f72a0087a7"
+          ASSET_BASE="https://raw.githubusercontent.com/GenAIStack/lowpoly3d-cc0-godot-pack/${ASSET_COMMIT}/models"
+          mkdir -p site/vendor/environment
+          for asset in \
+            forest/pine-tree.glb \
+            forest/woodland-shrub.glb \
+            forest/river-stone.glb \
+            forest/signpost.glb \
+            forest/trail-marker.glb \
+            forest/deer.glb \
+            forest/red-fox.glb \
+            village/bench.glb \
+            village/market-cobblestone.glb \
+            village/village-market-stall.glb; do
+            filename="${asset##*/}"
+            curl --fail --location --retry 3 --retry-delay 1 "${ASSET_BASE}/${asset}" -o "site/vendor/environment/${filename}"
+            test -s "site/vendor/environment/${filename}"
+          done
+          cp vendor/environment/ASSET_LICENSES.md site/vendor/environment/
+          echo "Downloaded 10 pinned CC0 environment models."
           echo "RIDGELINE Babylon.js 3D build verified."
       - name: Install headless browser
         run: |
