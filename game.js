@@ -539,7 +539,7 @@ function updatePlayer(dt) {
 
   const ground=terrainHeight(playerPosition.x,playerPosition.z);
   playerRoot.position.x=playerPosition.x;
-  playerRoot.position.y=ground+1.08+jumpHeight;
+  playerRoot.position.y=ground+jumpHeight;
   playerRoot.position.z=playerPosition.z;
   playerRoot.rotation.y=heading;
   const bob=Math.sin(sceneTime*10)*Math.min(.035,Math.abs(speed)*.0012);
@@ -680,7 +680,7 @@ async function boot() {
       } else if(playerRoot&&camera) {
         const ground=terrainHeight(playerPosition.x,playerPosition.z);
         const camOffset=V(-Math.sin(heading)*13,7.5,-Math.cos(heading)*15);
-        camera.position=B.Vector3.Lerp(camera.position,V(playerPosition.x,ground+1.08,playerPosition.z).add(camOffset),1-Math.exp(-dt*1.8));
+        camera.position=B.Vector3.Lerp(camera.position,V(playerPosition.x,ground,playerPosition.z).add(camOffset),1-Math.exp(-dt*1.8));
         camera.setTarget(V(playerPosition.x,ground+2,playerPosition.z+5));
       }
       if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').classList.remove('show');}
