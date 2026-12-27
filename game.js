@@ -265,6 +265,64 @@ function makeHutsAndRidges() {
   lakeEdge.position=V(880,terrainHeight(880,1020)+.12,1020);
   lakeEdge.scaling.y=.18;lakeEdge.material=ice;lakeEdge.isPickable=false;
 }
+function makePanoramaCableway() {
+  const cableMat=mat('Cableway steel','#586c70',.36,.6);
+  const cabinBody=mat('Panorama gondola body','#d8e8df',.38,.14);
+  const cabinGlass=mat('Panorama gondola glass','#385966',.16,.28);
+  const cabinTrim=mat('Panorama gondola trim','#e8bd74',.42,.12);
+  const start=V(-720,terrainHeight(-720,-900)+185,-900);
+  const end=V(850,terrainHeight(850,1150)+178,1150);
+  const cablePoints=[];
+  for(let i=0;i<=24;i++){
+    const t=i/24;
+    const p=B.Vector3.Lerp(start,end,t);
+    p.y-=Math.sin(t*Math.PI)*36;
+    cablePoints.push(p);
+  }
+  const rope=B.MeshBuilder.CreateTube('Alpine panorama cable',{path:cablePoints,radius:.075,tessellation:7},scene);
+  rope.material=cableMat;rope.isPickable=false;
+  const terminalMat=mat('Cableway terminal stone','#667e7e',.86);
+  for(const [i,p] of [[0,start],[1,end]]){
+    const terminal=new B.TransformNode('Cableway terminal '+i,scene);
+    terminal.parent=sceneRoot;
+    terminal.position=V(p.x,terrainHeight(p.x,p.z),p.z);
+    box('Cableway station base '+i,terminal,[0,4,0],[19,8,15],terminalMat);
+    box('Cableway station roof '+i,terminal,[0,8.8,0],[22,1.6,18],cabinTrim);
+    for(const side of [-1,1])box('Cableway support '+i+' '+side,terminal,[side*7,12,0],[.75,8,.75],cableMat);
+  }
+  for(let i=0;i<4;i++){
+    const t=.16+i*.22;
+    const p=B.Vector3.Lerp(start,end,t);
+    p.y-=Math.sin(t*Math.PI)*36;
+    p.y-=8;
+    const cabin=new B.TransformNode('Alpine gondola cabin '+i,scene);
+    cabin.parent=sceneRoot;
+    cabin.position=p;
+    cabin.rotation.y=Math.atan2(end.x-start.x,end.z-start.z);
+    box('Gondola cabin frame '+i,cabin,[0,0,0],[4.5,3.0,3.4],cabinBody);
+    box('Gondola front glazing '+i,cabin,[0,.1,1.74],[3.65,2.05,.08],cabinGlass);
+    box('Gondola rear glazing '+i,cabin,[0,.1,-1.74],[3.65,2.05,.08],cabinGlass);
+    box('Gondola roof '+i,cabin,[0,1.58,0],[4.8,.22,3.7],cabinTrim);
+    box('Gondola hanger '+i,cabin,[0,2.6,0],[.18,2.2,.18],cableMat);
+  }
+}
+function makeAlpineBridge() {
+  const timber=mat('Bridge weathered timber','#79644e',.95);
+  const rail=mat('Bridge pale rail','#d8e4d9',.68);
+  const bridge=new B.TransformNode('Forest ravine footbridge',scene);
+  bridge.parent=sceneRoot;
+  const z=-340,x=routeX(z)+82,y=terrainHeight(x,z);
+  bridge.position=V(x,y,z);
+  bridge.rotation.y=Math.atan2(routeX(z+20)-routeX(z-20),40);
+  box('Bridge deck',bridge,[0,0,0],[12,.6,42],timber);
+  for(const side of [-1,1]){
+    box('Bridge rail '+side,bridge,[side*5.4,1.7,0],[.28,2.5,42],rail);
+    for(let i=0;i<7;i++)box('Bridge baluster '+side+' '+i,bridge,[side*5.4,1.25,-18+i*6],[.22,2.1,.22],rail);
+  }
+  for(const zOffset of [-17,17])for(const side of [-1,1]){
+    box('Bridge support '+zOffset+' '+side,bridge,[side*5.4,-2,zOffset],[.6,4,.6],timber);
+  }
+}
 function makeCheckpoints() {
   const postMat=mat('Checkpoint ivory','#e4eee7',.4);
   const accent=mat('Checkpoint mint','#a7e1c4',.35);
@@ -614,6 +672,8 @@ function buildScene() {
   makeTrail();
   makeForest();
   makeHutsAndRidges();
+  makePanoramaCableway();
+  makeAlpineBridge();
   makeCheckpoints();
   makeDiscoveryBeacons();
   makeCharacter();
