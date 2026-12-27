@@ -13,9 +13,9 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const V = (x, y, z) => new B.Vector3(x, y, z);
 const C = (hex) => B.Color3.FromHexString(hex);
 const MODES = {
-  bike: { name: '山地车', max: 33, accel: 17, turn: 1.5, grip: 6.0, jump: 9.8 },
-  snow: { name: '雪地滑行', max: 31, accel: 15, turn: 1.85, grip: 8.5, jump: 9.4 },
-  glide: { name: '幻翼滑翔', max: 39, accel: 12, turn: 1.2, grip: 2.5, jump: 8.4 }
+  bike: { name: '山地车', max: 24, accel: 9.5, turn: 1.0, grip: 7.0 },
+  snow: { name: '雪地观光车', max: 16, accel: 6.5, turn: 0.8, grip: 10.0 },
+  tour: { name: '山谷观景车', max: 13, accel: 5.2, turn: 0.72, grip: 12.0 }
 };
 let engine, scene, camera, shadowGenerator;
 let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup;
@@ -23,11 +23,11 @@ let wheelFront, wheelRear, playerMeshes = [];
 let importedBikeGroup = null, importedBikeLoaded = false;
 let mode = 'bike', selectedMode = 'bike', state = 'menu';
 let elapsed = 0, score = 0, checkpointIndex = 0;
-let heading = 0, speed = 0, jumpHeight = 0, verticalSpeed = 0, airtime = 0;
-let activeTrick = null, trickComboWasDown = false, jumpWasDown = false;
+let heading = 0, speed = 0;
+let boostToastShown = false;
 let toastTimer = 0, lastFrame = 0, sceneTime = 0;
 let stickPointer = null;
-const input = { left:false, right:false, forward:false, reverse:false, jump:false, stick:0 };
+const input = { left:false, right:false, forward:false, reverse:false, boost:false, stick:0 };
 const activePointers = new Map();
 const playerPosition = { x:0, z:START_Z };
 const materials = {};
@@ -251,7 +251,6 @@ function makeCharacter() {
   const rimMat=mat('Bike wheel rim','#c4d4d2',.28,.48);
   const boardMat=mat('Snowboard graphite','#243942',.3,.22);
   const boardTop=mat('Snowboard top','#d5e7e2',.5);
-  const wingMat=mat('Wing suit fabric','#c39c65',.85);
   sphere('Rider torso',riderRoot,[0,1.72,-.03],[.72,.98,.53],jacket,24).rotation.x=-.24;
   sphere('Rider chest panel',riderRoot,[0,1.77,.245],[.47,.52,.12],darkJacket,16);
   sphere('Rider head',riderRoot,[0,2.57,.09],[.43,.46,.4],pants,20);
@@ -293,19 +292,36 @@ function makeCharacter() {
   tube('Bike pedal left',bikeGroup,[[-.26,.47,-.05],[-.42,.47,-.05]],.045,rubber);
   tube('Bike pedal right',bikeGroup,[[.26,.69,-.05],[.42,.69,-.05]],.045,rubber);
 
-  snowGroup=new B.TransformNode('Snow equipment',scene);snowGroup.parent=trickRoot;
-  box('Left freeride ski',snowGroup,[-.31,.08,.15],[.22,.12,2.8],boardMat,[0,0,-.025]);
-  box('Right freeride ski',snowGroup,[.31,.08,.15],[.22,.12,2.8],boardMat,[0,0,.025]);
-  box('Left ski top',snowGroup,[-.31,.15,.15],[.15,.025,2.55],boardTop);
-  box('Right ski top',snowGroup,[.31,.15,.15],[.15,.025,2.55],boardTop);
-  box('Snow binding left',snowGroup,[-.31,.23,.1],[.19,.13,.42],orange);
-  box('Snow binding right',snowGroup,[.31,.23,.1],[.19,.13,.42],orange);
-
-  glideGroup=new B.TransformNode('Wingsuit equipment',scene);glideGroup.parent=trickRoot;
-  box('Left wingsuit membrane',glideGroup,[-.88,1.58,.04],[1.22,.055,.78],wingMat,[0,0,-.18]);
-  box('Right wingsuit membrane',glideGroup,[.88,1.58,.04],[1.22,.055,.78],wingMat,[0,0,.18]);
-  tube('Left wing leading edge',glideGroup,[[-.26,1.96,.1],[-1.47,1.64,.08]],.035,helmet);
-  tube('Right wing leading edge',glideGroup,[[.26,1.96,.1],[1.47,1.64,.08]],.035,helmet);
+  const snowBody=mat('Snow tour vehicle body','#c8e1e5',.55,.08);
+  const snowGlass=mat('Snow tour vehicle glass','#4d6f78',.22,.22);
+  const snowTrack=mat('Snow tour vehicle track','#20292b',.95);
+  snowGroup=new B.TransformNode('Snow resort tour vehicle',scene);snowGroup.parent=trickRoot;
+  box('Snow tour chassis',snowGroup,[0,.55,0],[1.65,.56,2.25],snowTrack);
+  box('Snow tour lower body',snowGroup,[0,.88,.05],[1.72,.62,2.1],snowBody);
+  box('Snow tour cabin',snowGroup,[0,1.55,-.05],[1.42,.82,1.18],snowBody);
+  box('Snow tour front window',snowGroup,[0,1.62,.56],[1.18,.52,.045],snowGlass);
+  box('Snow tour left window',snowGroup,[-.73,1.62,-.04],[.045,.5,.9],snowGlass);
+  box('Snow tour right window',snowGroup,[.73,1.62,-.04],[.045,.5,.9],snowGlass);
+  box('Snow tour roof',snowGroup,[0,2.0,-.05],[1.55,.12,1.28],boardTop);
+  for(let side of [-1,1]){
+    box('Snow track '+side,snowGroup,[side*.88,.35,0],[.22,.58,2.35],snowTrack);
+    for(let z of [-.78,0,.78]) sphere('Snow track wheel '+side+' '+z,snowGroup,[side*.9,.36,z],[.24,.3,.24],rubber,12);
+  }
+  const tourBody=mat('Panorama tour vehicle body','#7b9d90',.48,.12);
+  const tourGlass=mat('Panorama tour vehicle glass','#35545b',.18,.28);
+  const tourTrim=mat('Panorama tour vehicle trim','#d7e9df',.35,.16);
+  glideGroup=new B.TransformNode('Alpine panorama rover',scene);glideGroup.parent=trickRoot;
+  box('Panorama rover chassis',glideGroup,[0,.52,0],[1.72,.48,2.35],rubber);
+  box('Panorama rover body',glideGroup,[0,.94,0],[1.8,.62,2.3],tourBody);
+  box('Panorama rover cabin',glideGroup,[0,1.54,-.12],[1.55,.72,1.3],tourGlass);
+  box('Panorama rover windshield',glideGroup,[0,1.53,.55],[1.34,.52,.05],tourGlass);
+  box('Panorama rover roof',glideGroup,[0,1.94,-.12],[1.72,.12,1.48],tourTrim);
+  box('Panorama rover front bumper',glideGroup,[0,.66,1.2],[1.9,.18,.16],tourTrim);
+  for(let side of [-1,1])for(let z of [-.78,.82]){
+    const wheel=B.MeshBuilder.CreateCylinder('Panorama rover wheel '+side+' '+z,{height:.22,diameter:.58,tessellation:16},scene);
+    wheel.parent=glideGroup;wheel.position=V(side*.91,.35,z);wheel.rotation.z=Math.PI/2;wheel.material=rubber;
+    sphere('Panorama rover hub '+side+' '+z,glideGroup,[side*1.03,.35,z],[.13,.13,.13],metal,12);
+  }
 
   playerMeshes=[riderRoot,bikeGroup,snowGroup,glideGroup];
   [wheelFront,wheelRear,rimF,rimR].forEach(m=>{if(shadowGenerator)shadowGenerator.addShadowCaster(m);});
@@ -315,9 +331,9 @@ function setModeVisibility(next) {
   mode=next;
   const showProceduralBike=next==='bike'&&!importedBikeLoaded;
   if(bikeGroup)bikeGroup.setEnabled(showProceduralBike);
-  if(riderRoot)riderRoot.setEnabled(next!=='bike'||!importedBikeLoaded);
+  if(riderRoot)riderRoot.setEnabled(showProceduralBike);
   if(snowGroup)snowGroup.setEnabled(next==='snow');
-  if(glideGroup)glideGroup.setEnabled(next==='glide');
+  if(glideGroup)glideGroup.setEnabled(next==='tour');
   if(importedBikeGroup)importedBikeGroup.setEnabled(next==='bike'&&importedBikeLoaded);
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===next));
   document.querySelectorAll('[data-select-mode]').forEach(b=>b.classList.toggle('selected',b.dataset.selectMode===next));
@@ -424,14 +440,13 @@ function updateHud() {
   $('progressFill').style.width=clamp((playerPosition.z-START_Z)/(FINISH_Z-START_Z)*100,0,100)+'%';
 }
 function resetRun() {
-  elapsed=0;score=0;checkpointIndex=0;heading=0;speed=0;jumpHeight=0;verticalSpeed=0;airtime=0;
-  activeTrick=null;trickComboWasDown=false;jumpWasDown=false;
+  elapsed=0;score=0;checkpointIndex=0;heading=0;speed=0;
   playerPosition.x=routeX(START_Z);playerPosition.z=START_Z;
   trickRoot.rotation.set(0,0,0);
   playerRoot.position=V(playerPosition.x,terrainHeight(playerPosition.x,START_Z),START_Z);
   playerRoot.rotation.y=0;
   Object.keys(input).forEach(k=>{if(k!=='stick')input[k]=false;});
-  activePointers.clear();input.stick=0;
+  activePointers.clear();input.stick=0;boostToastShown=false;
   updateHud();
 }
 function startGame() {
@@ -477,79 +492,40 @@ function inputSteer() {
 }
 function updatePlayer(dt) {
   const cfg=MODES[mode],steer=inputSteer();
-  const grounded=jumpHeight<=.015;
-  const jumpPressed=input.jump&&!jumpWasDown;
-  jumpWasDown=input.jump;
   const forward=input.forward&&!input.reverse;
   const reverse=input.reverse&&!input.forward;
-  if(forward)speed+=cfg.accel*dt;
-  else if(reverse)speed-=cfg.accel*.72*dt;
-  else speed*=Math.exp(-.3*dt);
-  speed=clamp(speed,-9,cfg.max);
-  heading+=steer*cfg.turn*(.35+Math.min(Math.abs(speed)/24,.9))*dt;
+  const boosting=input.boost;
+  if(forward)speed+=cfg.accel*(boosting?1.55:1)*dt;
+  else if(reverse)speed-=cfg.accel*.58*dt;
+  else speed*=Math.exp(-.42*dt);
+  if(boosting&&!forward&&speed>0)speed+=cfg.accel*.2*dt;
+  speed=clamp(speed,-5,cfg.max);
+  heading+=steer*cfg.turn*(.35+Math.min(Math.abs(speed)/20,.75))*dt;
   const fx=Math.sin(heading),fz=Math.cos(heading);
   playerPosition.x+=fx*speed*dt;
   playerPosition.z+=fz*speed*dt;
   playerPosition.x=clamp(playerPosition.x,-1980,1980);
   playerPosition.z=clamp(playerPosition.z,START_Z-50,FINISH_Z+20);
-  if(Math.abs(playerPosition.x-routeX(playerPosition.z))>28)speed*=Math.exp(-.78*dt);
+  if(Math.abs(playerPosition.x-routeX(playerPosition.z))>30)speed*=Math.exp(-.95*dt);
 
-  if(grounded&&jumpPressed&&Math.abs(speed)>2){
-    verticalSpeed=cfg.jump;jumpHeight=.02;airtime=0;score+=10;
-    setToast('起跳 · 在空中重新组合按键施展特技');
-  }
-  if(jumpHeight>0||verticalSpeed>0){
-    verticalSpeed-=(mode==='glide'?7.2:18)*dt;
-    jumpHeight+=verticalSpeed*dt;
-    airtime+=dt;
-    if(mode==='glide'&&verticalSpeed< -3.4)verticalSpeed=-3.4;
-    if(jumpHeight<=0){
-      jumpHeight=0;verticalSpeed=0;
-      const timeBonus=Math.round(Math.min(airtime,4)*55);
-      const trickBonus=activeTrick&&activeTrick.complete?activeTrick.points:0;
-      score+=80+timeBonus+trickBonus;
-      setToast(trickBonus?'特技完成 · 落地奖励 +'+(80+timeBonus+trickBonus):'平稳着陆 · +'+(80+timeBonus)+' 分');
-      airtime=0;activeTrick=null;trickRoot.rotation.set(0,0,0);
-    }
-  }
-  const combo=input.jump&&(forward||reverse||Math.abs(steer)>.35);
-  const comboPressed=combo&&!trickComboWasDown;
-  trickComboWasDown=combo;
-  if(!grounded&&jumpHeight>.35&&comboPressed&&!activeTrick){
-    let kind,points,axis,direction=1;
-    if(forward&&Math.abs(steer)>.35){kind='旋转空翻';points=360;axis='y';direction=Math.sign(steer);}
-    else if(forward){kind='前空翻';points=260;axis='x';}
-    else if(reverse){kind='后空翻';points=260;axis='x';direction=-1;}
-    else{kind='侧身翻转';points=190;axis='z';direction=Math.sign(steer)||1;}
-    activeTrick={kind,points,axis,direction,time:0,complete:false};
-    setToast(kind+' · 保持空中动作');
-  }
-  if(activeTrick&&!activeTrick.complete){
-    activeTrick.time+=dt;
-    const p=clamp(activeTrick.time/.72,0,1);
-    if(activeTrick.axis==='x')trickRoot.rotation.x=activeTrick.direction*p*TAU;
-    else if(activeTrick.axis==='z')trickRoot.rotation.z=activeTrick.direction*p*TAU;
-    else{trickRoot.rotation.x=p*TAU;trickRoot.rotation.y=activeTrick.direction*p*TAU;}
-    if(p>=1){activeTrick.complete=true;setToast(activeTrick.kind+'完成 · 安全着陆可获得积分');}
-  }
   while(checkpointIndex<CHECKPOINT_Z.length&&playerPosition.z>=CHECKPOINT_Z[checkpointIndex]){
-    checkpointIndex++;score+=250;setToast('通过检查点 '+checkpointIndex+' / 6 · +250 分');
+    checkpointIndex++;score+=250;setToast('到达观景标记 '+checkpointIndex+' / 6 · +250 分');
   }
   if(playerPosition.z>=FINISH_Z)completeRun();
 
   const ground=terrainHeight(playerPosition.x,playerPosition.z);
   playerRoot.position.x=playerPosition.x;
-  playerRoot.position.y=ground+jumpHeight;
+  playerRoot.position.y=ground;
   playerRoot.position.z=playerPosition.z;
   playerRoot.rotation.y=heading;
-  const bob=Math.sin(sceneTime*10)*Math.min(.035,Math.abs(speed)*.0012);
-  riderRoot.position.y=bob;
+  trickRoot.rotation.set(0,0,-steer*.045);
+  riderRoot.position.y=Math.sin(sceneTime*8)*Math.min(.018,Math.abs(speed)*.0007);
   if(wheelFront&&mode==='bike'){
-    const roll=speed*dt/0.575;
+    const roll=speed*dt/.575;
     wheelFront.rotate(B.Axis.X,roll,B.Space.LOCAL);
     wheelRear.rotate(B.Axis.X,roll,B.Space.LOCAL);
   }
-  const camOffset=V(-Math.sin(heading)*13,7.5+jumpHeight*.28,-Math.cos(heading)*15);
+  const camOffset=V(-Math.sin(heading)*13,7.5,-Math.cos(heading)*15);
   const desired=playerRoot.position.add(camOffset);
   camera.position=B.Vector3.Lerp(camera.position,desired,1-Math.exp(-dt*3.4));
   const look=playerRoot.position.add(V(Math.sin(heading)*3,1.8,Math.cos(heading)*5));
@@ -577,15 +553,15 @@ function bindHold(button,key) {
 function setupControls() {
   window.addEventListener('keydown',e=>{
     const k=e.key.toLowerCase();
-    if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
+    if(['arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault();
     if(k==='a'||k==='arrowleft')input.left=true;
     if(k==='d'||k==='arrowright')input.right=true;
     if(k==='w'||k==='arrowup')input.forward=true;
     if(k==='s'||k==='arrowdown')input.reverse=true;
-    if(k===' '||k==='spacebar')input.jump=true;
+    if(k==='shift')input.boost=true;
     if((k==='p'||k==='escape')&&!e.repeat){if(state==='playing')pauseGame();else if(state==='paused')resumeGame();}
     if(k==='1'||k==='2'||k==='3'){
-      selectedMode=k==='1'?'bike':k==='2'?'snow':'glide';
+      selectedMode=k==='1'?'bike':k==='2'?'snow':'tour';
       if(state==='playing')setModeVisibility(selectedMode);
     }
   },{passive:false});
@@ -595,7 +571,7 @@ function setupControls() {
     if(k==='d'||k==='arrowright')input.right=false;
     if(k==='w'||k==='arrowup')input.forward=false;
     if(k==='s'||k==='arrowdown')input.reverse=false;
-    if(k===' '||k==='spacebar')input.jump=false;
+    if(k==='shift')input.boost=false;
   });
   window.addEventListener('blur',()=>{
     Object.keys(input).forEach(k=>{if(k!=='stick')input[k]=false;});
@@ -618,7 +594,7 @@ function setupControls() {
   }));
   bindHold($('forwardBtn'),'forward');
   bindHold($('reverseBtn'),'reverse');
-  bindHold($('jumpBtn'),'jump');
+  bindHold($('boostBtn'),'boost');
   const base=$('stickBase'),knob=$('stickKnob');
   const move=e=>{
     const r=base.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),max=r.width*.34;
