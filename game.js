@@ -487,6 +487,61 @@ function makeSkyDome() {
   dome.material=skyMat;dome.isPickable=false;dome.infiniteDistance=true;
   dome.renderingGroupId=0;
 }
+function makeDiscoveryBeacons() {
+  const glow=mat('Discovery beacon light','#94e6c0',.2,.15);
+  glow.emissiveColor=C('#5ce4a5');
+  const metalBase=mat('Discovery beacon base','#4a6463',.4,.28);
+  DISCOVERY_POINTS.forEach((point,i)=>{
+    const root=new B.TransformNode('Discovery marker '+point.id,scene);
+    root.parent=sceneRoot;
+    root.position=V(routeX(point.z)+point.offset,terrainHeight(routeX(point.z)+point.offset,point.z),point.z);
+    const base=B.MeshBuilder.CreateCylinder('Discovery plinth '+i,{height:.5,diameter:2.8,tessellation:8},scene);
+    base.parent=root;base.position.y=.25;base.material=metalBase;base.isPickable=false;
+    const pillar=B.MeshBuilder.CreateCylinder('Discovery beacon pillar '+i,{height:3.2,diameterTop:.18,diameterBottom:.38,tessellation:6},scene);
+    pillar.parent=root;pillar.position.y=2.05;pillar.material=glow;pillar.isPickable=false;
+    const ring=B.MeshBuilder.CreateTorus('Discovery halo '+i,{diameter:3.6,thickness:.16,tessellation:24},scene);
+    ring.parent=root;ring.position.y=3.55;ring.rotation.x=Math.PI/2;ring.material=glow;ring.isPickable=false;
+    const cap=B.MeshBuilder.CreateIcoSphere('Discovery crystal '+i,{radius:.42,subdivisions:1,flat:true},scene);
+    cap.parent=root;cap.position.y=4.15;cap.material=glow;cap.isPickable=false;
+    point.root=root;point.ring=ring;point.material=glow;
+  });
+}
+function regionForPosition(z) {
+  if(z < -1030) return '冰川高地';
+  if(z < -280) return '针叶林谷';
+  if(z < 650) return '高山草甸';
+  return '冰湖山谷';
+}
+function updateDiscoveries() {
+  for(const point of DISCOVERY_POINTS){
+    if(discoveriesFound.has(point.id))continue;
+    const dx=playerPosition.x-(routeX(point.z)+point.offset);
+    const dz=playerPosition.z-point.z;
+    if(dx*dx+dz*dz<26*26){
+      discoveriesFound.add(point.id);
+      score+=500;
+      if(point.ring){
+        point.ring.material=materials['Discovery beacon found']||(materials['Discovery beacon found']=mat('Discovery beacon found','#f5d58f',.2,.18));
+        point.ring.material.emissiveColor=C('#f3bf62');
+      }
+      setToast('发现景点：'+point.name+' · +500 分');
+    }
+  }
+}
+function updateWorldEnvironment(dt) {
+  if(!scene||!sunLight||!ambientLight)return;
+  const cycle=(sceneTime%300)/300*TAU;
+  const daylight=clamp(.54+Math.sin(cycle-Math.PI*.35)*.38,.16,.98);
+  const warm=clamp((.48-daylight)*1.7,0,.65);
+  sunLight.direction=V(-.42,-Math.max(.25,daylight),.32);
+  sunLight.intensity=.65+daylight*1.45;
+  sunLight.diffuse=B.Color3.Lerp(C('#f4b987'),C('#fff2dc'),1-warm);
+  ambientLight.intensity=.38+daylight*.48;
+  ambientLight.diffuse=B.Color3.Lerp(C('#8199b1'),C('#e2eeeb'),daylight);
+  const fog=B.Color3.Lerp(C('#718b9c'),C('#b9cbd0'),daylight);
+  scene.fogColor=fog;
+  scene.clearColor=new B.Color4(fog.r,fog.g,fog.b,1);
+}
 function buildScene() {
   scene=new B.Scene(engine);
   if(!B.HavokPlugin||!B.PhysicsAggregate||!B.PhysicsShapeType)throw new Error('Babylon Havok Physics V2 插件未加载。');
@@ -525,6 +580,7 @@ function buildScene() {
   makeForest();
   makeHutsAndRidges();
   makeCheckpoints();
+  makeDiscoveryBeacons();
   makeCharacter();
   playerPhysics=new B.PhysicsAggregate(playerRoot,B.PhysicsShapeType.BOX,{mass:82,friction:.88,restitution:.025},scene);
   playerPhysics.body.setAngularDamping(7.5);
@@ -564,7 +620,11 @@ function updateHud() {
   $('speedValue').textContent=String(Math.round(Math.abs(speed)*3.6));
   $('scoreValue').textContent=Math.floor(score).toLocaleString('zh-CN');
   $('checkpointValue').textContent='检查点 '+checkpointIndex+' / 6';
-  $('progressFill').style.width=clamp((playerPosition.z-START_Z)/(FINISH_Z-START_Z)*100,0,100)+'%';
+  if($('discoveryValue'))$('discoveryValue').textContent='景点 '+discoveriesFound.size+' / '+DISCOVERY_POINTS.length;
+  if($('regionValue'))$('regionValue').textContent=regionForPosition(playerPosition.z);
+  if($('activityValue'))$('activityValue').textContent=activityMode==='free'?'自由探索':'山谷巡游';
+  const progress=activityMode==='route'?clamp((playerPosition.z-START_Z)/(FINISH_Z-START_Z)*100,0,100):discoveriesFound.size/DISCOVERY_POINTS.length*100;
+  $('progressFill').style.width=progress+'%';
 }
 function resetRun() {
   elapsed=0;score=0;checkpointIndex=0;heading=0;speed=0;
@@ -585,6 +645,7 @@ function resetRun() {
   updateHud();
 }
 function startGame() {
+  activityMode=selectedActivity;
   resetRun();
   setModeVisibility(selectedMode);
   state='playing';
@@ -687,7 +748,6 @@ function updatePlayer(dt) {
   const look=playerRoot.position.add(V(Math.sin(heading)*3,1.8,Math.cos(heading)*5));
   camera.setTarget(look);
   updateDiscoveries();
-  updateWorldEnvironment(dt);
   updateHud();
 }
 function bindHold(button,key) {
@@ -745,6 +805,10 @@ function setupControls() {
   document.querySelectorAll('[data-select-mode]').forEach(b=>b.addEventListener('click',()=>{
     selectedMode=b.dataset.selectMode;
     document.querySelectorAll('[data-select-mode]').forEach(x=>x.classList.toggle('selected',x===b));
+  }));
+  document.querySelectorAll('[data-activity]').forEach(b=>b.addEventListener('click',()=>{
+    selectedActivity=b.dataset.activity;
+    document.querySelectorAll('[data-activity]').forEach(x=>x.classList.toggle('selected',x===b));
   }));
   document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{
     selectedMode=b.dataset.mode;
@@ -818,6 +882,7 @@ async function boot() {
         camera.position=B.Vector3.Lerp(camera.position,V(playerPosition.x,ground,playerPosition.z).add(camOffset),1-Math.exp(-dt*1.8));
         camera.setTarget(V(playerPosition.x,ground+2,playerPosition.z+5));
       }
+      updateWorldEnvironment(dt);
       if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').classList.remove('show');}
       scene.render();
     });
