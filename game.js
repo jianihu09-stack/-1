@@ -538,7 +538,12 @@ function updateDiscoveries() {
         point.ring.material=materials['Discovery beacon found']||(materials['Discovery beacon found']=mat('Discovery beacon found','#f5d58f',.2,.18));
         point.ring.material.emissiveColor=C('#f3bf62');
       }
-      setToast('发现景点：'+point.name+' · +500 分');
+      if(discoveriesFound.size===DISCOVERY_POINTS.length){
+        setToast('阿尔卑斯图鉴完成 · 已发现全部六处景点');
+        if(activityMode==='free')completeRun();
+      }else{
+        setToast('发现景点：'+point.name+' · +500 分');
+      }
     }
   }
 }
@@ -651,6 +656,17 @@ function fmtTime(t) {
   const m=Math.floor(t/60),s=(t%60).toFixed(1).padStart(4,'0');
   return String(m).padStart(2,'0')+':'+s;
 }
+function getNextDiscovery() {
+  let nearest=null;
+  for(const point of DISCOVERY_POINTS){
+    if(discoveriesFound.has(point.id))continue;
+    const dx=routeX(point.z)+point.offset-playerPosition.x;
+    const dz=point.z-playerPosition.z;
+    const distance=Math.hypot(dx,dz);
+    if(!nearest||distance<nearest.distance)nearest={point,dx,dz,distance};
+  }
+  return nearest;
+}
 function updateHud() {
   $('timeValue').textContent=fmtTime(elapsed);
   $('speedValue').textContent=String(Math.round(Math.abs(speed)*3.6));
@@ -659,6 +675,16 @@ function updateHud() {
   if($('discoveryValue'))$('discoveryValue').textContent='景点 '+discoveriesFound.size+' / '+DISCOVERY_POINTS.length;
   if($('regionValue'))$('regionValue').textContent=regionForPosition(playerPosition.z);
   if($('activityValue'))$('activityValue').textContent=activityMode==='free'?'自由探索':'山谷巡游';
+  const next=getNextDiscovery();
+  if($('objectiveValue')){
+    $('objectiveValue').textContent=next?'下一站：'+next.point.name:'山谷图鉴已完成';
+  }
+  if($('objectiveDistance')){
+    if(next){
+      const side=Math.abs(next.dx)<12?'前方':next.dx<0?'左侧':'右侧';
+      $('objectiveDistance').textContent=side+' · '+Math.round(next.distance)+' m';
+    }else $('objectiveDistance').textContent='6 / 6 已发现';
+  }
   const progress=activityMode==='route'?clamp((playerPosition.z-START_Z)/(FINISH_Z-START_Z)*100,0,100):discoveriesFound.size/DISCOVERY_POINTS.length*100;
   $('progressFill').style.width=progress+'%';
 }
