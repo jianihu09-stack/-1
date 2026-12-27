@@ -80,11 +80,11 @@ try {
   await page.locator('#pauseButton').click();
   await page.waitForSelector('#pauseScreen:not(.hidden)');
   await page.locator('#resumeButton').click();
-  await page.waitForSelector('#pauseScreen.hidden');
+  await page.locator('#pauseScreen').waitFor({ state: 'hidden' });
   await page.locator('#journalButton').click();
   await page.waitForSelector('#journalScreen:not(.hidden)');
   await page.locator('#journalCloseButton').click();
-  await page.waitForSelector('#journalScreen.hidden');
+  await page.locator('#journalScreen').waitFor({ state: 'hidden' });
 
   await page.screenshot({ path: 'test-artifacts/ridgeline-gameplay.png', fullPage: true });
   if (failures.length) throw new Error(failures.join('\n'));
