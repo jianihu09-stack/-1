@@ -1,11 +1,11 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  root: '.',
+  root: 'src',
   base: './',
   publicDir: false,
   build: {
-    outDir: 'dist',
+    outDir: '../dist',
     emptyOutDir: true,
     assetsDir: 'assets',
     sourcemap: false,
