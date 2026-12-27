@@ -47,6 +47,69 @@ const activePointers = new Map();
 const playerPosition = { x:0, z:START_Z };
 const materials = {};
 const isMobile = matchMedia('(pointer:coarse)').matches || innerWidth < 760;
+let audioContext=null,audioMaster=null,windGain=null,rollGain=null,chainGain=null;
+let windFilter=null,rollFilter=null,chainOsc=null,soundEnabled=true;
+function createNoiseLoop(ctx,filterType,frequency,gainValue){
+  const buffer=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate);
+  const data=buffer.getChannelData(0);
+  for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;
+  const source=ctx.createBufferSource();source.buffer=buffer;source.loop=true;
+  const filter=ctx.createBiquadFilter();filter.type=filterType;filter.frequency.value=frequency;
+  const gain=ctx.createGain();gain.gain.value=gainValue;
+  source.connect(filter);filter.connect(gain);gain.connect(audioMaster);source.start();
+  return {gain,filter};
+}
+function initAudio(){
+  if(audioContext){if(audioContext.state==='suspended')audioContext.resume().catch(()=>{});return;}
+  try{
+    const AudioCtor=window.AudioContext||window.webkitAudioContext;
+    if(!AudioCtor)return;
+    audioContext=new AudioCtor();
+    audioMaster=audioContext.createGain();audioMaster.gain.value=soundEnabled ? .72 : 0;
+    audioMaster.connect(audioContext.destination);
+    const wind=createNoiseLoop(audioContext,'lowpass',520,.014);
+    windGain=wind.gain;windFilter=wind.filter;
+    const roll=createNoiseLoop(audioContext,'bandpass',310,.0001);
+    rollGain=roll.gain;rollFilter=roll.filter;
+    chainOsc=audioContext.createOscillator();chainOsc.type='triangle';chainOsc.frequency.value=74;
+    const chainFilter=audioContext.createBiquadFilter();chainFilter.type='lowpass';chainFilter.frequency.value=260;
+    chainGain=audioContext.createGain();chainGain.gain.value=.0001;
+    chainOsc.connect(chainFilter);chainFilter.connect(chainGain);chainGain.connect(audioMaster);chainOsc.start();
+  }catch(error){console.warn('Audio initialization unavailable:',error);audioContext=null;}
+}
+function updateAudio(){
+  if(!audioContext||!audioMaster)return;
+  const now=audioContext.currentTime,moving=state==='playing',velocity=Math.abs(speed);
+  windGain.gain.setTargetAtTime(moving ? .014+velocity*.0012 : .006,now,.35);
+  windFilter.frequency.setTargetAtTime(360+velocity*115,now,.3);
+  rollGain.gain.setTargetAtTime(moving ? Math.min(.012,velocity*.00105) : .0001,now,.18);
+  rollFilter.frequency.setTargetAtTime(mode==='snow'?520:mode==='bike'?310:220,now,.25);
+  chainGain.gain.setTargetAtTime(moving&&mode==='bike'&&velocity>.7 ? .0012+velocity*.00012 : .0001,now,.22);
+  chainOsc.frequency.setTargetAtTime(62+velocity*7,now,.2);
+}
+function playUiSound(){
+  if(!soundEnabled)return;initAudio();if(!audioContext)return;
+  const t=audioContext.currentTime,osc=audioContext.createOscillator(),gain=audioContext.createGain();
+  osc.type='sine';osc.frequency.setValueAtTime(560,t);osc.frequency.exponentialRampToValueAtTime(390,t+.085);
+  gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(.045,t+.012);gain.gain.exponentialRampToValueAtTime(.0001,t+.12);
+  osc.connect(gain);gain.connect(audioMaster);osc.start(t);osc.stop(t+.13);
+}
+function playDiscoverySound(){
+  if(!soundEnabled)return;initAudio();if(!audioContext)return;
+  const t=audioContext.currentTime;
+  [523.25,659.25,783.99].forEach((frequency,index)=>{
+    const osc=audioContext.createOscillator(),gain=audioContext.createGain(),start=t+index*.105;
+    osc.type='sine';osc.frequency.value=frequency;
+    gain.gain.setValueAtTime(.0001,start);gain.gain.exponentialRampToValueAtTime(.055,start+.025);gain.gain.exponentialRampToValueAtTime(.0001,start+.32);
+    osc.connect(gain);gain.connect(audioMaster);osc.start(start);osc.stop(start+.34);
+  });
+}
+function toggleSound(){
+  soundEnabled=!soundEnabled;
+  const button=$('soundButton');if(button)button.textContent=soundEnabled?'声音：开':'声音：关';
+  if(soundEnabled){initAudio();if(audioMaster)audioMaster.gain.setTargetAtTime(.72,audioContext.currentTime,.04);playUiSound();}
+  else if(audioMaster)audioMaster.gain.setTargetAtTime(0,audioContext.currentTime,.04);
+}
 
 function routeX(z) {
   return Math.sin(z * 0.00155) * 178 + Math.sin(z * 0.0038) * 42 + Math.sin(z * 0.00048) * 86;
@@ -592,6 +655,7 @@ function updateDiscoveries() {
     const dz=playerPosition.z-point.z;
     if(dx*dx+dz*dz<26*26){
       discoveriesFound.add(point.id);
+      playDiscoverySound();
       score+=500;
       if(point.ring){
         point.ring.material=materials['Discovery beacon found']||(materials['Discovery beacon found']=mat('Discovery beacon found','#f5d58f',.2,.18));
@@ -820,6 +884,7 @@ function resetRun() {
   updateHud();
 }
 function startGame() {
+  initAudio();playUiSound();
   activityMode=selectedActivity;
   resetRun();
   setModeVisibility(selectedMode);
@@ -832,11 +897,13 @@ function startGame() {
   setToast('出发 · 探索阿尔卑斯山谷');
 }
 function pauseGame() {
+  playUiSound();
   if(state!=='playing')return;
   stopPlayerMotion();
   state='paused';$('pauseScreen').classList.remove('hidden');
 }
 function resumeGame() {
+  playUiSound();
   if(state!=='paused')return;
   state='playing';$('pauseScreen').classList.add('hidden');
 }
@@ -978,6 +1045,7 @@ function setupControls() {
     activePointers.clear();input.stick=0;stickPointer=null;
   });
   $('startButton').addEventListener('click',startGame);
+  $('soundButton').addEventListener('click',toggleSound);
   $('pauseButton').addEventListener('click',pauseGame);
   $('journalButton').addEventListener('click',openJournal);
   $('journalCloseButton').addEventListener('click',closeJournal);
@@ -1073,6 +1141,7 @@ async function boot() {
         camera.setTarget(V(playerPosition.x,ground+2,playerPosition.z+5));
       }
       updateWorldEnvironment(dt);
+      updateAudio();
       if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').classList.remove('show');}
       scene.render();
     });
