@@ -32,6 +32,7 @@ let riderRig={};
 let cloudNodes=[];
 let discoveriesFound=new Set();
 let activityMode='route', selectedActivity='route';
+let journalReturnState='playing';
 let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup;
 let wheelFront, wheelRear, playerMeshes = [];
 let importedBikeGroup = null, importedBikeLoaded = false;
@@ -727,6 +728,41 @@ function getNextDiscovery() {
   }
   return nearest;
 }
+function renderJournal() {
+  const entries=$('journalEntries');
+  if(!entries)return;
+  entries.innerHTML='';
+  DISCOVERY_POINTS.forEach((point,index)=>{
+    const found=discoveriesFound.has(point.id);
+    const row=document.createElement('div');
+    row.className='journal-entry'+(found?' found':'');
+    const number=document.createElement('b');
+    number.textContent=String(index+1).padStart(2,'0');
+    const info=document.createElement('span');
+    const name=document.createElement('strong');
+    name.textContent=point.name;
+    const region=document.createElement('small');
+    region.textContent=point.region;
+    info.append(name,region);
+    const status=document.createElement('em');
+    status.textContent=found?'已发现':'待探索';
+    row.append(number,info,status);
+    entries.appendChild(row);
+  });
+  $('journalProgress').textContent=discoveriesFound.size+' / '+DISCOVERY_POINTS.length+' 处景点已发现';
+}
+function openJournal() {
+  if(state!=='playing')return;
+  journalReturnState=state;
+  state='journal';
+  renderJournal();
+  $('journalScreen').classList.remove('hidden');
+}
+function closeJournal() {
+  if(state!=='journal')return;
+  state=journalReturnState==='playing'?'playing':'paused';
+  $('journalScreen').classList.add('hidden');
+}
 function updateHud() {
   $('timeValue').textContent=fmtTime(elapsed);
   $('speedValue').textContent=String(Math.round(Math.abs(speed)*3.6));
@@ -774,6 +810,7 @@ function startGame() {
   $('menuScreen').classList.add('hidden');
   $('pauseScreen').classList.add('hidden');
   $('finishScreen').classList.add('hidden');
+  $('journalScreen').classList.add('hidden');
   $('hud').classList.remove('hidden');
   setToast('出发 · 探索阿尔卑斯山谷');
 }
@@ -788,6 +825,7 @@ function resumeGame() {
 function returnToMenu() {
   state='menu';$('hud').classList.add('hidden');
   $('pauseScreen').classList.add('hidden');$('finishScreen').classList.add('hidden');
+  $('journalScreen').classList.add('hidden');
   $('menuScreen').classList.remove('hidden');
   resetRun();
 }
@@ -903,7 +941,7 @@ function setupControls() {
     if(k==='w'||k==='arrowup')input.forward=true;
     if(k==='s'||k==='arrowdown')input.reverse=true;
     if(k==='shift')input.boost=true;
-    if((k==='p'||k==='escape')&&!e.repeat){if(state==='playing')pauseGame();else if(state==='paused')resumeGame();}
+    if((k==='p'||k==='escape')&&!e.repeat){if(state==='playing')pauseGame();else if(state==='paused')resumeGame();else if(state==='journal')closeJournal();}
     if(k==='1'||k==='2'||k==='3'){
       selectedMode=k==='1'?'bike':k==='2'?'snow':'tour';
       if(state==='playing')setModeVisibility(selectedMode);
@@ -923,6 +961,8 @@ function setupControls() {
   });
   $('startButton').addEventListener('click',startGame);
   $('pauseButton').addEventListener('click',pauseGame);
+  $('journalButton').addEventListener('click',openJournal);
+  $('journalCloseButton').addEventListener('click',closeJournal);
   $('resumeButton').addEventListener('click',resumeGame);
   $('restartButton').addEventListener('click',startGame);
   $('againButton').addEventListener('click',startGame);
