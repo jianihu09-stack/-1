@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#101a23" />
-<meta name="description" content="RIDGELINE V1.4 Alpine World Expansion: expanded mountain world, improved bike wheels, terrain physics and invisible world boundaries." />
-<title>RIDGELINE V1.4 · 阿尔卑斯开放世界升级</title>
+<meta name="description" content="RIDGELINE V1.5 Local Engine Edition: expanded mountain world, improved bike wheels, terrain physics and invisible world boundaries." />
+<title>RIDGELINE V1.5 · 本地引擎自动加载版</title>
 <style>
   :root{--ink:#f4f7f8;--muted:#b4c2c9;--panel:rgba(12,22,30,.78);--line:rgba(255,255,255,.16);--mint:#8be0c1;--gold:#f1c66c;--orange:#ff9c68}
   *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101a23;color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;user-select:none;-webkit-user-select:none}
@@ -76,12 +76,13 @@
       <button class="sportCard" data-select="wingsuit"><div class="sportIcon">🪂</div><div class="sportName">翼装飞行</div><div class="sportDesc">借风滑翔，穿越山谷</div></button>
     </div>
     <div class="actions"><button class="primaryBtn" id="startBtn">进入山地　↗</button><button class="secondaryBtn" id="howBtn">操作说明</button></div>
-    <div class="footnote">V1.4 阿尔卑斯大世界 · 多地形分区 · 无形空气墙<br>电脑：WASD / 方向键；鼠标拖动旋转镜头、滚轮缩放　手机：左侧摇杆 + 右侧按钮，右侧空白区域拖动镜头</div>
+    <div class="footnote">V1.5 本地引擎自动加载 · 阿尔卑斯大世界 · 多地形分区 · 无形空气墙<br>电脑：WASD / 方向键；鼠标拖动旋转镜头、滚轮缩放　手机：左侧摇杆 + 右侧按钮，右侧空白区域拖动镜头</div>
   </div>
 </div>
 <div id="pauseOverlay" class="overlay" style="display:none;background:rgba(5,13,18,.58)"><div id="pauseCard" class="glass"><div class="eyebrow">TAKE A BREATH</div><div class="resultTitle">暂停中</div><div class="resultText">山还在那里，时间暂时停一下。</div><div class="actions" style="justify-content:center"><button class="primaryBtn" id="resumeBtn">继续游戏</button><button class="secondaryBtn" id="restartBtn">重新开始</button><button class="secondaryBtn" id="menuBtn">返回菜单</button></div></div></div>
 <div id="finishOverlay" class="overlay" style="display:none;background:rgba(5,13,18,.58)"><div id="finishCard" class="glass"><div class="eyebrow">RUN COMPLETED</div><div class="resultTitle">山谷见。</div><div class="resultText">你完成了这段下山路线。再换一种运动方式，试试不同的线路。</div><div style="font-size:10px;color:#aebec3;letter-spacing:.16em">FINISH TIME</div><div id="finalTime" style="font-size:37px;font-weight:1000;margin:5px 0 20px;font-variant-numeric:tabular-nums">00:00.0</div><div class="actions" style="justify-content:center"><button class="primaryBtn" id="againBtn">再跑一次</button><button class="secondaryBtn" id="finishMenuBtn">返回菜单</button></div></div></div>
-<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<!-- RIDGELINE V1.5: Babylon.js is self-hosted in the repository. The browser loads it automatically. -->
+<script src="vendor/babylon.js"></script>
 <script>
 (() => {
 'use strict';
@@ -89,7 +90,7 @@ const $ = id => document.getElementById(id);
 const canvas = $('renderCanvas');
 if (!window.BABYLON) {
   $('loading').style.display='none'; $('errorBox').style.display='flex';
-  $('errorDetail').textContent='Babylon.js CDN 未能访问： https://cdn.babylonjs.com/babylon.js';
+  $('errorDetail').textContent='本地 Babylon.js 引擎文件未能加载：vendor/babylon.js。请确认 GitHub Actions 已完成，并且仓库中存在 vendor/babylon.js。';
   return;
 }
 const B = BABYLON;
@@ -936,7 +937,7 @@ async function loadHavokScript(){
     let settled=false;
     const finish=value=>{if(settled)return;settled=true;clearTimeout(timer);resolve(value);};
     const timer=setTimeout(()=>finish(false),5500);
-    const script=document.createElement('script');script.src='https://cdn.babylonjs.com/havok/HavokPhysics_umd.js';script.async=true;
+    const script=document.createElement('script');script.src=new URL('vendor/HavokPhysics_umd.js',document.baseURI).href;script.async=true;
     script.onload=()=>finish(typeof HavokPhysics==='function');script.onerror=()=>finish(false);
     document.head.appendChild(script);
   });
