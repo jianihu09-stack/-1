@@ -1,10 +1,71 @@
-name: Legacy engine vendor workflow
+name: Vendor CC0 3D game assets
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vendor-engine.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  legacy:
+  vendor-assets:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "The standalone RIDGELINE build no longer downloads external engines."
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download Babylon.js glTF loader
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/loaders" vendor/models
+          LOADER_TGZ=$(npm pack babylonjs-loaders@9.40.0 --pack-destination "$RUNNER_TEMP" --silent)
+          tar -xzf "$RUNNER_TEMP/$LOADER_TGZ" -C "$RUNNER_TEMP/loaders"
+          LOADER_FILE=$(find "$RUNNER_TEMP/loaders/package" -type f -name 'babylonjs.loaders.min.js' -print -quit)
+          test -s "$LOADER_FILE"
+          cp "$LOADER_FILE" vendor/babylonjs.loaders.min.js
+
+      - name: Download CC0 mountain biker model
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 4 --retry-delay 2 \
+            "https://mint.gg/free-3d-models/download/mountain-biker.glb" \
+            -o vendor/models/mountain-biker.glb
+          test "$(wc -c < vendor/models/mountain-biker.glb)" -gt 100000
+
+      - name: Record asset licenses
+        run: |
+          cat > vendor/models/ASSET_LICENSES.md <<'EOF'
+          # Third-party asset licenses
+
+          - mountain-biker.glb: Mountain Biker model by Mint, released under CC0 1.0 Universal.
+            Source: https://mint.gg/free-3d-models/mountain-biker
+            The source listing describes a static 19,330-triangle GLB with embedded textures.
+            CC0 deed: https://creativecommons.org/publicdomain/zero/1.0/
+
+          - babylonjs.loaders.min.js: Babylon.js glTF loaders, version 9.40.0, Apache-2.0.
+            Package: https://www.npmjs.com/package/babylonjs-loaders
+          EOF
+
+      - name: Commit local model and loader
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add vendor/babylonjs.loaders.min.js vendor/models/mountain-biker.glb vendor/models/ASSET_LICENSES.md
+          if git diff --cached --quiet; then
+            echo "3D assets are already current."
+          else
+            git commit -m "Add local CC0 mountain biker model and glTF loader"
+            git push
+          fi
