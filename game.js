@@ -21,9 +21,9 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const V = (x, y, z) => new B.Vector3(x, y, z);
 const C = (hex) => B.Color3.FromHexString(hex);
 const MODES = {
-  bike: { name: '山地车', max: 24, accel: 9.5, turn: 1.0, grip: 7.0 },
-  snow: { name: '雪地观光车', max: 16, accel: 6.5, turn: 0.8, grip: 10.0 },
-  tour: { name: '山谷观景车', max: 13, accel: 5.2, turn: 0.72, grip: 12.0 }
+  bike: { name: '山地慢行车', max: 10, accel: 5.5, turn: 0.82, grip: 8.0 },
+  snow: { name: '雪地观光车', max: 10, accel: 4.8, turn: 0.72, grip: 10.0 },
+  tour: { name: '山谷接驳车', max: 8, accel: 4.2, turn: 0.66, grip: 12.0 }
 };
 let engine, scene, camera, shadowGenerator;
 let havokInstance=null, terrainPhysics=null, playerPhysics=null, renderingPipeline=null;
@@ -563,9 +563,17 @@ function updateWorldEnvironment(dt) {
 }
 function buildScene() {
   scene=new B.Scene(engine);
-  if(!B.HavokPlugin||!B.PhysicsAggregate||!B.PhysicsShapeType)throw new Error('Babylon Havok Physics V2 插件未加载。');
-  const havokPlugin=new B.HavokPlugin(true,havokInstance);
-  scene.enablePhysics(V(0,-9.81,0),havokPlugin);
+  physicsEnabled=false;
+  if(havokInstance&&B.HavokPlugin&&B.PhysicsAggregate&&B.PhysicsShapeType){
+    try{
+      const havokPlugin=new B.HavokPlugin(true,havokInstance);
+      scene.enablePhysics(V(0,-9.81,0),havokPlugin);
+      physicsEnabled=true;
+    }catch(physicsInitError){
+      console.warn('Havok unavailable; enabling the compatible arcade controller.',physicsInitError);
+      physicsEnabled=false;
+    }
+  }
   scene.clearColor=new B.Color4(.58,.76,.84,1);
   scene.fogMode=B.Scene.FOGMODE_EXP2;
   scene.fogDensity=.00023;
@@ -594,16 +602,25 @@ function buildScene() {
   camera.inputs.clear();
   sceneRoot=new B.TransformNode('World structures',scene);
   const terrain=makeTerrain();
-  terrainPhysics=new B.PhysicsAggregate(terrain,B.PhysicsShapeType.MESH,{mass:0,friction:.94,restitution:0},scene);
+  if(physicsEnabled){
+    try{terrainPhysics=new B.PhysicsAggregate(terrain,B.PhysicsShapeType.MESH,{mass:0,friction:.94,restitution:0},scene);}
+    catch(terrainPhysicsError){console.warn('Terrain collider fallback:',terrainPhysicsError);physicsEnabled=false;}
+  }
   makeTrail();
   makeForest();
   makeHutsAndRidges();
   makeCheckpoints();
   makeDiscoveryBeacons();
   makeCharacter();
-  playerPhysics=new B.PhysicsAggregate(playerRoot,B.PhysicsShapeType.BOX,{mass:82,friction:.88,restitution:.025},scene);
-  playerPhysics.body.setAngularDamping(7.5);
-  playerPhysics.body.setLinearDamping(.16);
+  if(physicsEnabled){
+    try{
+      playerPhysics=new B.PhysicsAggregate(playerRoot,B.PhysicsShapeType.BOX,{mass:82,friction:.88,restitution:.025},scene);
+      // Let explicit respawns update the body from the mesh transform.
+      playerPhysics.body.disablePreStep=false;
+      playerPhysics.body.setAngularDamping(2.2);
+      playerPhysics.body.setLinearDamping(.16);
+    }catch(playerPhysicsError){console.warn('Vehicle collider fallback:',playerPhysicsError);playerPhysics=null;physicsEnabled=false;}
+  }
   if(shadowGenerator){
     for(const m of playerMeshes){
       if(m.getChildMeshes) m.getChildMeshes().forEach(x=>shadowGenerator.addShadowCaster(x));
@@ -648,6 +665,7 @@ function updateHud() {
 function resetRun() {
   elapsed=0;score=0;checkpointIndex=0;heading=0;speed=0;
   discoveriesFound.clear();
+  for(const point of DISCOVERY_POINTS)if(point.ring)point.ring.material=materials['Discovery beacon light'];
   playerPosition.x=routeX(START_Z);playerPosition.z=START_Z;
   trickRoot.rotation.set(0,0,0);
   playerRoot.position.copyFrom(V(playerPosition.x,terrainHeight(playerPosition.x,START_Z)+.5,START_Z));
@@ -655,7 +673,7 @@ function resetRun() {
   if(playerPhysics){
     playerPhysics.body.setLinearVelocity(V(0,0,0));
     playerPhysics.body.setAngularVelocity(V(0,0,0));
-    playerPhysics.body.setAngularDamping(7.5);
+    playerPhysics.body.setAngularDamping(2.2);
     playerPhysics.body.setLinearDamping(.16);
   }
   Object.keys(input).forEach(k=>{if(k!=='stick')input[k]=false;});
@@ -726,7 +744,12 @@ function updatePlayer(dt) {
     const targetX=fx*speed,targetZ=fz*speed;
     playerPhysics.body.setLinearVelocity(V(lerp(current.x,targetX,blend),current.y,lerp(current.z,targetZ,blend)));
     playerPhysics.body.setAngularVelocity(V(0,yawRate,0));
-    
+  }else{
+    // Fallback for browsers where the local WASM runtime cannot initialize.
+    playerPosition.x=clamp(playerRoot.position.x+fx*speed*dt,-1880,1880);
+    playerPosition.z=clamp(playerRoot.position.z+fz*speed*dt,-1900,1900);
+    playerRoot.position.copyFrom(V(playerPosition.x,terrainHeight(playerPosition.x,playerPosition.z)+.5,playerPosition.z));
+    playerRoot.rotationQuaternion=B.Quaternion.RotationYawPitchRoll(heading,0,0);
   }
 
   playerPosition.x=playerRoot.position.x;
@@ -865,9 +888,15 @@ async function boot() {
   try {
     if(!B)throw new Error('本地 Babylon.js 引擎未加载：请确认 vendor/babylon.js 已发布。');
     if(!B.Engine.IsSupported)throw new Error('当前浏览器没有可用的 WebGL 图形加速，请在浏览器设置中启用硬件加速。');
-    $('bootText').textContent='初始化 Havok 物理引擎与 Babylon.js…';
-    if(typeof window.HavokPhysics!=='function')throw new Error('本地 Havok 物理模块没有加载，请检查 vendor/HavokPhysics_umd.js。');
-    havokInstance=await window.HavokPhysics({locateFile:(file)=>new URL('./vendor/'+file,window.location.href).href});
+    $('bootText').textContent='初始化 Babylon.js 与本地 Havok 物理…';
+    if(typeof window.HavokPhysics==='function'&&B.HavokPlugin){
+      try{
+        havokInstance=await window.HavokPhysics({locateFile:(file)=>new URL('./vendor/'+file,window.location.href).href});
+      }catch(havokError){havokInstance=null;console.warn('Havok WASM unavailable; using fallback movement.',havokError);}
+    }else{
+      havokInstance=null;
+      console.warn('Havok module unavailable; using fallback movement.');
+    }
     engine=new B.Engine(canvas,true,{
       preserveDrawingBuffer:false,
       stencil:true,
