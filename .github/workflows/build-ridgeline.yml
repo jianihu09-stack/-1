@@ -1,12 +1,12 @@
-name: Build and deploy RIDGELINE
+name: Build and deploy RIDGELINE standalone
 
 on:
   push:
     branches: [main]
     paths:
-      - 'src/**'
-      - 'package.json'
-      - 'vite.config.js'
+      - 'index.html'
+      - 'game.js'
+      - 'game.css'
       - '.github/workflows/build-ridgeline.yml'
   workflow_dispatch:
 
@@ -23,44 +23,29 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Build game
-        run: npm run build
-
-      - name: Verify output
+      - uses: actions/checkout@v4
+      - name: Verify standalone game files
         shell: bash
         run: |
           set -euo pipefail
-          test -s dist/index.html
-          test -d dist/assets
-          test -n "$(find dist/assets -maxdepth 1 -type f -name '*.js' -print -quit)"
-          echo "RIDGELINE build verified."
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+          test -s index.html
+          test -s game.js
+          test -s game.css
+          ! grep -Eq 'from .(playcanvas|@dimforge/rapier)|https?://' game.js
+          node --check game.js
+          mkdir -p site
+          cp index.html game.js game.css site/
+          echo "Standalone RIDGELINE verified."
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
-
+          path: site
   deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: \${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
+      - id: deployment
         uses: actions/deploy-pages@v4
