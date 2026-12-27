@@ -24,6 +24,7 @@
   .race-foot{font-size:6.5px;flex-wrap:wrap;justify-content:center;column-gap:9px;row-gap:3px}
 }
 
+.sound-button{flex:0 0 auto;min-width:64px;height:38px;padding:0 9px;border:1px solid rgba(255,255,255,.2);border-radius:11px;background:rgba(7,21,28,.58);color:#e5f4eb;font-size:10px;font-weight:950;letter-spacing:.04em}
 .journal-button{flex:0 0 auto;min-width:44px;height:38px;padding:0 10px;border:1px solid rgba(255,255,255,.2);border-radius:11px;background:rgba(7,21,28,.58);color:#e5f4eb;font-size:10px;font-weight:950;letter-spacing:.06em}
 .journal-card{width:min(430px,94vw);max-height:86vh;overflow:auto;text-align:left}
 .journal-card h2{text-align:left}
