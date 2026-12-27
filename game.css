@@ -13,3 +13,13 @@
   .race-foot{gap:8px}
   .race-sub{font-size:7px}
 }
+
+.objective-strip{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:7px;padding:7px 9px;border-radius:9px;background:rgba(153,211,179,.11);border:1px solid rgba(177,230,198,.15);text-align:left}
+.objective-strip b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;font-weight:900;color:#d8f2e3}
+.objective-strip small{flex:none;font-size:8px;font-weight:850;color:#a9c6b7;letter-spacing:.04em}
+@media(pointer:coarse),(max-width:760px){
+  .objective-strip{padding:6px 8px;margin-top:6px}
+  .objective-strip b{font-size:8px}
+  .objective-strip small{font-size:7px}
+  .race-foot{font-size:6.5px;flex-wrap:wrap;justify-content:center;column-gap:9px;row-gap:3px}
+}
