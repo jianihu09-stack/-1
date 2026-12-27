@@ -7,6 +7,14 @@ const canvas = $('gameCanvas');
 const START_Z = -1740;
 const FINISH_Z = 1780;
 const CHECKPOINT_Z = [-1160, -580, 0, 580, 1160, 1600];
+const DISCOVERY_POINTS = [
+  {id:'glacier',z:-1370,offset:34,name:'蓝冰观景台',region:'冰川高地'},
+  {id:'pines',z:-760,offset:-38,name:'云杉林木屋',region:'针叶林谷'},
+  {id:'ridge',z:-110,offset:42,name:'风脊观景点',region:'高山草甸'},
+  {id:'meadow',z:520,offset:-36,name:'高山花甸',region:'高山草甸'},
+  {id:'lake',z:1090,offset:38,name:'翡翠冰湖',region:'冰湖山谷'},
+  {id:'village',z:1510,offset:-32,name:'山谷小镇',region:'冰湖山谷'}
+];
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -18,6 +26,11 @@ const MODES = {
   tour: { name: '山谷观景车', max: 13, accel: 5.2, turn: 0.72, grip: 12.0 }
 };
 let engine, scene, camera, shadowGenerator;
+let havokInstance=null, terrainPhysics=null, playerPhysics=null, renderingPipeline=null;
+let sunLight=null, ambientLight=null;
+let riderRig={};
+let discoveriesFound=new Set();
+let activityMode='route', selectedActivity='route';
 let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup;
 let wheelFront, wheelRear, playerMeshes = [];
 let importedBikeGroup = null, importedBikeLoaded = false;
@@ -75,6 +88,24 @@ function sphere(name, parent, pos, scale, material, segments = 16) {
   m.scaling = V(scale[0],scale[1],scale[2]);
   m.material = material;
   m.isPickable = false;
+  return m;
+}
+function polySphere(name,parent,pos,scale,material,subdivisions=1) {
+  const m=B.MeshBuilder.CreateIcoSphere(name,{radius:1,subdivisions,flat:true},scene);
+  m.parent=parent;
+  m.position=V(pos[0],pos[1],pos[2]);
+  m.scaling=V(scale[0],scale[1],scale[2]);
+  m.material=material;
+  m.isPickable=false;
+  return m;
+}
+function polyCylinder(name,parent,pos,height,topDiameter,bottomDiameter,material,tessellation=7,rotation=null) {
+  const m=B.MeshBuilder.CreateCylinder(name,{height,diameterTop:topDiameter,diameterBottom:bottomDiameter,tessellation,subdivisions:1},scene);
+  m.parent=parent;
+  m.position=V(pos[0],pos[1],pos[2]);
+  m.material=material;
+  m.isPickable=false;
+  if(rotation)m.rotation=V(rotation[0],rotation[1],rotation[2]);
   return m;
 }
 function tube(name, parent, points, radius, material, tessellation = 8) {
@@ -250,42 +281,77 @@ function makeCheckpoints() {
 }
 let sceneRoot;
 function makeCharacter() {
-  playerRoot=new B.TransformNode('Player vehicle root',scene);
-  trickRoot=new B.TransformNode('Rider trick pivot',scene);
+  playerRoot=B.MeshBuilder.CreateBox('Vehicle physics hull',{width:1.18,height:.96,depth:2.12},scene);
+  playerRoot.visibility=0;
+  playerRoot.isPickable=false;
+  playerRoot.checkCollisions=false;
+  playerRoot.rotationQuaternion=B.Quaternion.Identity();
+  trickRoot=new B.TransformNode('Rider visual pivot',scene);
   trickRoot.parent=playerRoot;
-  riderRoot=new B.TransformNode('Rider articulated model',scene);
+  trickRoot.position=V(0,-.5,0);
+  riderRoot=new B.TransformNode('Low-poly alpine cartoon rider',scene);
   riderRoot.parent=trickRoot;
-  const jacket=mat('Rider glacier jacket','#d4eee3',.5);
-  const darkJacket=mat('Rider jacket shadow','#4e8178',.55);
-  const pants=mat('Rider technical pants','#263943',.72);
-  const helmet=mat('Rider helmet','#e9d7a8',.28,.05);
-  const visor=mat('Helmet visor','#25343a',.18,.25);
-  const rubber=mat('Protective rubber','#182327',.9);
+  const jacket=mat('Rider glacier jacket','#4d9a87',.68);
+  const jacketLight=mat('Rider jacket panels','#bce6cf',.7);
+  const darkJacket=mat('Rider jacket shadow','#285e59',.78);
+  const pants=mat('Rider technical pants','#293b49',.82);
+  const skin=mat('Cartoon rider skin','#e7b88d',.8);
+  const helmet=mat('Rider helmet','#f1c96f',.38,.04);
+  const visor=mat('Helmet visor','#243c46',.2,.18);
+  const rubber=mat('Protective rubber','#19272c',.92);
   const metal=mat('Bike brushed alloy','#aabdc0',.28,.45);
-  const orange=mat('Frame orange accent','#d98a4b',.48);
+  const orange=mat('Frame orange accent','#e28d51',.48);
   const frameMat=mat('Bike frame pearl','#d6e9df',.4,.2);
   const tireMat=mat('Bike tire rubber','#11191d',.95);
   const rimMat=mat('Bike wheel rim','#c4d4d2',.28,.48);
   const boardMat=mat('Snowboard graphite','#243942',.3,.22);
   const boardTop=mat('Snowboard top','#d5e7e2',.5);
-  sphere('Rider torso',riderRoot,[0,1.72,-.03],[.72,.98,.53],jacket,24).rotation.x=-.24;
-  sphere('Rider chest panel',riderRoot,[0,1.77,.245],[.47,.52,.12],darkJacket,16);
-  sphere('Rider head',riderRoot,[0,2.57,.09],[.43,.46,.4],pants,20);
-  sphere('Helmet shell',riderRoot,[0,2.68,.03],[.53,.38,.48],helmet,20);
-  box('Helmet visor',riderRoot,[0,2.58,.42],[.39,.12,.06],visor);
-  box('Helmet peak',riderRoot,[0,2.5,.43],[.48,.07,.23],helmet);
-  box('Rider backpack',riderRoot,[0,1.78,-.39],[.43,.57,.24],rubber);
-  box('Backpack flap',riderRoot,[0,2.05,-.4],[.35,.12,.25],orange);
-  tube('Left upper arm',riderRoot,[[-.3,2.02,.02],[-.56,1.88,.25],[-.64,1.5,.55]],.13,jacket,10);
-  tube('Right upper arm',riderRoot,[[.3,2.02,.02],[.56,1.88,.25],[.64,1.5,.55]],.13,jacket,10);
-  sphere('Left glove',riderRoot,[-.64,1.47,.58],[.2,.16,.19],rubber);
-  sphere('Right glove',riderRoot,[.64,1.47,.58],[.2,.16,.19],rubber);
-  tube('Left thigh',riderRoot,[[-.2,1.12,-.1],[-.28,.78,.14],[-.25,.47,.24]],.18,pants,10);
-  tube('Right thigh',riderRoot,[[.2,1.12,-.1],[.28,.78,.14],[.25,.47,.24]],.18,pants,10);
-  tube('Left shin guard',riderRoot,[[-.25,.48,.24],[-.29,.27,.38],[-.3,.2,.55]],.13,darkJacket,10);
-  tube('Right shin guard',riderRoot,[[.25,.48,.24],[.29,.27,.38],[.3,.2,.55]],.13,darkJacket,10);
-  sphere('Left boot',riderRoot,[-.3,.18,.62],[.26,.16,.38],rubber);
-  sphere('Right boot',riderRoot,[.3,.18,.62],[.26,.16,.38],rubber);
+
+  // Faceted jacket torso, oversized helmet and bold color blocking.
+  polyCylinder('Faceted rider torso',riderRoot,[0,1.72,-.04],1.02,.72,.92,jacket,7,[-.12,0,0]);
+  polySphere('Rider shoulder shell',riderRoot,[0,2.08,-.02],[.57,.28,.43],jacket,1);
+  polySphere('Rider head',riderRoot,[0,2.56,.09],[.37,.42,.34],skin,1);
+  polySphere('Low-poly helmet shell',riderRoot,[0,2.72,.03],[.48,.34,.43],helmet,1);
+  box('Helmet crown panel',riderRoot,[0,2.94,-.01],[.22,.08,.54],orange);
+  box('Goggle strap',riderRoot,[0,2.62,-.04],[.77,.12,.12],rubber);
+  box('Goggle lens',riderRoot,[0,2.63,.39],[.55,.16,.07],visor);
+  box('Goggle left lens glint',riderRoot,[-.14,2.66,.435],[.12,.025,.012],jacketLight);
+  box('Helmet peak',riderRoot,[0,2.51,.43],[.5,.075,.22],helmet);
+  polySphere('Left helmet ear pad',riderRoot,[-.43,2.55,.02],[.105,.18,.18],darkJacket,1);
+  polySphere('Right helmet ear pad',riderRoot,[.43,2.55,.02],[.105,.18,.18],darkJacket,1);
+  box('Neck gaiter',riderRoot,[0,2.22,.12],[.39,.22,.34],orange);
+  box('Chest protector',riderRoot,[0,1.73,.38],[.54,.39,.09],jacketLight);
+  box('Chest center stripe',riderRoot,[0,1.73,.435],[.07,.3,.025],orange);
+  box('Left shoulder patch',riderRoot,[-.44,2.03,.12],[.19,.15,.15],orange);
+  box('Right shoulder patch',riderRoot,[.44,2.03,.12],[.19,.15,.15],orange);
+  box('Rider backpack',riderRoot,[0,1.76,-.43],[.47,.62,.27],rubber);
+  box('Backpack top flap',riderRoot,[0,2.08,-.43],[.38,.14,.29],orange);
+  box('Backpack side pocket L',riderRoot,[-.26,1.67,-.45],[.12,.26,.2],darkJacket);
+  box('Backpack side pocket R',riderRoot,[.26,1.67,-.45],[.12,.26,.2],darkJacket);
+
+  const armL=new B.TransformNode('Animated left arm pivot',scene);
+  armL.parent=riderRoot;armL.position=V(-.37,2.02,.05);
+  tube('Low-poly left upper arm',armL,[[0,0,0],[-.14,-.22,.22],[-.18,-.52,.48]],.115,jacket,6);
+  polySphere('Left elbow pad',armL,[-.15,-.32,.31],[.15,.14,.16],orange,1);
+  polySphere('Left glove',armL,[-.18,-.58,.55],[.15,.13,.17],rubber,1);
+  const armR=new B.TransformNode('Animated right arm pivot',scene);
+  armR.parent=riderRoot;armR.position=V(.37,2.02,.05);
+  tube('Low-poly right upper arm',armR,[[0,0,0],[.14,-.22,.22],[.18,-.52,.48]],.115,jacket,6);
+  polySphere('Right elbow pad',armR,[.15,-.32,.31],[.15,.14,.16],orange,1);
+  polySphere('Right glove',armR,[.18,-.58,.55],[.15,.13,.17],rubber,1);
+
+  const legL=new B.TransformNode('Animated left leg pivot',scene);
+  legL.parent=riderRoot;legL.position=V(-.2,1.24,-.05);
+  tube('Low-poly left thigh and shin',legL,[[0,0,0],[-.08,-.34,.19],[-.06,-.78,.34]],.145,pants,6);
+  polySphere('Left knee guard',legL,[-.08,-.4,.22],[.16,.17,.15],jacketLight,1);
+  box('Left boot',legL,[-.07,-.86,.48],[.27,.17,.43],rubber);
+  const legR=new B.TransformNode('Animated right leg pivot',scene);
+  legR.parent=riderRoot;legR.position=V(.2,1.24,-.05);
+  tube('Low-poly right thigh and shin',legR,[[0,0,0],[.08,-.34,.19],[.06,-.78,.34]],.145,pants,6);
+  polySphere('Right knee guard',legR,[.08,-.4,.22],[.16,.17,.15],jacketLight,1);
+  box('Right boot',legR,[.07,-.86,.48],[.27,.17,.43],rubber);
+  riderRig={armL,armR,legL,legR};
+
 
   bikeGroup=new B.TransformNode('Mountain bike assembly',scene);bikeGroup.parent=trickRoot;
   wheelFront=B.MeshBuilder.CreateTorus('Front bicycle tire',{diameter:1.15,thickness:.105,tessellation:28},scene);
