@@ -7,7 +7,7 @@ on:
       - 'index.html'
       - 'game.js'
       - 'game.css'
-      - 'vendor/babylon.js'
+      - 'vendor/**'
       - '.github/workflows/build-ridgeline.yml'
   workflow_dispatch:
 
@@ -33,12 +33,17 @@ jobs:
           test -s game.js
           test -s game.css
           test -s vendor/babylon.js
+          test -s vendor/babylonjs.loaders.min.js
+          test -s vendor/models/mountain-biker.glb
           grep -q 'vendor/babylon.js' index.html
+          grep -q 'babylonjs.loaders.min.js' index.html
           grep -q 'new B.Engine' game.js
           node --check game.js
-          mkdir -p site/vendor
+          mkdir -p site/vendor/models
           cp index.html game.js game.css site/
-          cp vendor/babylon.js site/vendor/
+          cp vendor/babylon.js vendor/babylonjs.loaders.min.js site/vendor/
+          cp vendor/models/mountain-biker.glb site/vendor/models/
+          cp vendor/models/ASSET_LICENSES.md site/vendor/models/
           echo "RIDGELINE Babylon.js 3D build verified."
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
