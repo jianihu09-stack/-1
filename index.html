@@ -61,10 +61,11 @@
     </div>
     <button id="pauseButton" class="pause-button" aria-label="暂停">Ⅱ</button>
     <button id="soundButton" class="sound-button" aria-label="切换声音">声音：开</button>
+    <button id="mapButton" class="map-button" aria-label="打开区域地图">地图</button>
     <button id="journalButton" class="journal-button" aria-label="探索图鉴">图鉴</button>
   </div>
   <div class="race-panel glass">
-    <div class="race-label">ALPINE CIRCUIT · STAGE 01</div>
+    <div class="race-label">ALPINE EXPEDITION · FIELD NOTES</div>
     <div class="race-values">
       <div><strong id="timeValue">00:00.0</strong><small>TIME</small></div>
       <div><strong id="speedValue">0</strong><small>KM/H</small></div>
@@ -97,10 +98,47 @@
   <div class="modal-card journal-card">
     <div class="eyebrow">ALPINE FIELD JOURNAL</div>
     <h2>山谷探索图鉴</h2>
-    <p>发现沿途六处景点，记录这趟阿尔卑斯旅程。</p>
-    <div id="journalProgress" class="journal-progress">0 / 6 处景点已发现</div>
+    <p>记录沿途十二处自然与建筑观察点，积累远征经验。</p>
+    <div id="journalProfile" class="expedition-profile"></div>
+    <div id="journalProgress" class="journal-progress">本次旅程 0 / 12 处观察点已记录</div>
     <div id="journalEntries" class="journal-entries"></div>
     <button id="journalCloseButton" class="ui-btn primary">返回山谷</button>
+  </div>
+</section>
+<section id="worldMapScreen" class="screen-cover modal-cover hidden">
+  <div class="world-map-card">
+    <div class="world-map-heading">
+      <div><div class="eyebrow">ALPINE RANGE · WORLD ATLAS</div><h2>阿尔卑斯区域地图</h2><p id="mapCurrentRegion">当前位置：冰川高地</p></div>
+      <span class="world-map-compass">N<br>↑</span>
+    </div>
+    <div class="world-map-layout">
+      <div class="map-art">
+        <svg id="worldMapSvg" viewBox="0 0 360 460" role="img" aria-label="阿尔卑斯山谷探索路线地图">
+          <defs>
+            <linearGradient id="mapBase" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#193d4b"/><stop offset=".55" stop-color="#244e4d"/><stop offset="1" stop-color="#48634f"/></linearGradient>
+            <pattern id="mapGrid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" stroke="#d9eee0" stroke-opacity=".08" stroke-width="1"/></pattern>
+          </defs>
+          <rect x="0" y="0" width="360" height="460" rx="16" fill="url(#mapBase)"/>
+          <rect x="0" y="0" width="360" height="460" rx="16" fill="url(#mapGrid)"/>
+          <path class="map-ridge-line" d="M-10 75 Q65 28 123 80 T250 66 T375 95 M-15 180 Q55 142 125 178 T255 164 T375 191 M-10 310 Q63 270 130 310 T255 295 T375 320 M-12 408 Q72 375 140 408 T275 388 T375 420"/>
+          <path id="mapRoute" class="map-route" d="M180 24 L180 436"/>
+          <g id="mapMarkers"></g>
+          <g id="mapPlayerMarker" class="map-player" transform="translate(180 24)"><circle r="11"/><circle r="4"/><text x="15" y="4">你</text></g>
+          <text x="14" y="22" class="map-edge-label">冰川高地</text>
+          <text x="14" y="132" class="map-edge-label">针叶林谷</text>
+          <text x="14" y="254" class="map-edge-label">高山草甸</text>
+          <text x="14" y="390" class="map-edge-label">冰湖山谷</text>
+        </svg>
+        <div class="map-legend"><span><i class="legend-player"></i>当前位置</span><span><i class="legend-found"></i>已记录地点</span><span><i class="legend-pending"></i>待探索地点</span></div>
+      </div>
+      <aside class="world-map-side">
+        <div class="map-rank-card"><small>远征档案</small><strong id="mapRank">LV 1 · 初访旅人</strong><p id="mapProgress">0 / 12 处地点已永久记录</p><div id="mapCurrentLocation">当前旅程 0 / 12 · 累计经验 0 XP</div></div>
+        <h3>探索区域</h3>
+        <div id="mapRegionList" class="map-region-list"></div>
+        <p class="map-side-note">每处观察点首次记录可获得远征经验。已记录的地点会保存在本机，下次旅程仍然保留。</p>
+      </aside>
+    </div>
+    <button id="mapCloseButton" class="ui-btn primary">返回山谷</button>
   </div>
 </section>
 <section id="finishScreen" class="screen-cover modal-cover hidden">
