@@ -1,4 +1,4 @@
-name: Build and deploy RIDGELINE standalone
+name: Build and deploy RIDGELINE 3D
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
       - 'index.html'
       - 'game.js'
       - 'game.css'
+      - 'vendor/babylon.js'
       - '.github/workflows/build-ridgeline.yml'
   workflow_dispatch:
 
@@ -24,18 +25,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Verify standalone game files
+      - name: Verify 3D game and local engine
         shell: bash
         run: |
           set -euo pipefail
           test -s index.html
           test -s game.js
           test -s game.css
-          ! grep -Eq 'from .(playcanvas|@dimforge/rapier)|https?://' game.js
+          test -s vendor/babylon.js
+          grep -q 'vendor/babylon.js' index.html
+          grep -q 'new B.Engine' game.js
           node --check game.js
-          mkdir -p site
+          mkdir -p site/vendor
           cp index.html game.js game.css site/
-          echo "Standalone RIDGELINE verified."
+          cp vendor/babylon.js site/vendor/
+          echo "RIDGELINE Babylon.js 3D build verified."
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
