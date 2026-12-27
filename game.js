@@ -411,13 +411,13 @@ function makeCharacter() {
   setModeVisibility('bike');
 }
 function setModeVisibility(next) {
+  if(!MODES[next])return;
   mode=next;
-  const showProceduralBike=next==='bike'&&!importedBikeLoaded;
-  if(bikeGroup)bikeGroup.setEnabled(showProceduralBike);
-  if(riderRoot)riderRoot.setEnabled(showProceduralBike);
+  if(bikeGroup)bikeGroup.setEnabled(next==='bike');
+  if(riderRoot)riderRoot.setEnabled(true);
   if(snowGroup)snowGroup.setEnabled(next==='snow');
   if(glideGroup)glideGroup.setEnabled(next==='tour');
-  if(importedBikeGroup)importedBikeGroup.setEnabled(next==='bike'&&importedBikeLoaded);
+  if(importedBikeGroup)importedBikeGroup.setEnabled(false);
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===next));
   document.querySelectorAll('[data-select-mode]').forEach(b=>b.classList.toggle('selected',b.dataset.selectMode===next));
   $('modeName').textContent=MODES[next].name;
@@ -489,6 +489,9 @@ function makeSkyDome() {
 }
 function buildScene() {
   scene=new B.Scene(engine);
+  if(!B.HavokPlugin||!B.PhysicsAggregate||!B.PhysicsShapeType)throw new Error('Babylon Havok Physics V2 插件未加载。');
+  const havokPlugin=new B.HavokPlugin(true,havokInstance);
+  scene.enablePhysics(V(0,-9.81,0),havokPlugin);
   scene.clearColor=new B.Color4(.58,.76,.84,1);
   scene.fogMode=B.Scene.FOGMODE_EXP2;
   scene.fogDensity=.00023;
@@ -500,13 +503,13 @@ function buildScene() {
   scene.imageProcessingConfiguration.contrast=1.12;
   makeSkyDome();
 
-  const hemi=new B.HemisphericLight('Alpine ambient',V(0,1,0),scene);
-  hemi.intensity=.78;
-  hemi.diffuse=C('#dce9e8');hemi.groundColor=C('#59665d');
-  const sun=new B.DirectionalLight('Alpine sun',V(-.48,-1,.34),scene);
-  sun.position=V(380,650,-480);sun.intensity=2.05;sun.diffuse=C('#fff0d7');
+  ambientLight=new B.HemisphericLight('Alpine ambient',V(0,1,0),scene);
+  ambientLight.intensity=.78;
+  ambientLight.diffuse=C('#dce9e8');ambientLight.groundColor=C('#59665d');
+  sunLight=new B.DirectionalLight('Alpine sun',V(-.48,-1,.34),scene);
+  sunLight.position=V(380,650,-480);sunLight.intensity=2.05;sunLight.diffuse=C('#fff0d7');
   if(B.ShadowGenerator){
-    shadowGenerator=new B.ShadowGenerator(isMobile?1024:1536,sun);
+    shadowGenerator=new B.ShadowGenerator(isMobile?1024:2048,sunLight);
     shadowGenerator.useBlurExponentialShadowMap=true;
     shadowGenerator.blurKernel=16;
     shadowGenerator.bias=.0005;
@@ -517,17 +520,34 @@ function buildScene() {
   camera.inputs.clear();
   sceneRoot=new B.TransformNode('World structures',scene);
   const terrain=makeTerrain();
+  terrainPhysics=new B.PhysicsAggregate(terrain,B.PhysicsShapeType.MESH,{mass:0,friction:.94,restitution:0},scene);
   makeTrail();
   makeForest();
   makeHutsAndRidges();
   makeCheckpoints();
   makeCharacter();
+  playerPhysics=new B.PhysicsAggregate(playerRoot,B.PhysicsShapeType.BOX,{mass:82,friction:.88,restitution:.025},scene);
+  playerPhysics.body.setAngularDamping(7.5);
+  playerPhysics.body.setLinearDamping(.16);
   if(shadowGenerator){
     for(const m of playerMeshes){
       if(m.getChildMeshes) m.getChildMeshes().forEach(x=>shadowGenerator.addShadowCaster(x));
     }
   }
   terrain.receiveShadows=true;
+  try{
+    if(B.DefaultRenderingPipeline){
+      renderingPipeline=new B.DefaultRenderingPipeline('RIDGELINE cinematic post FX',true,scene,[camera]);
+      renderingPipeline.fxaaEnabled=true;
+      renderingPipeline.bloomEnabled=!isMobile;
+      renderingPipeline.bloomThreshold=.86;
+      renderingPipeline.bloomWeight=.16;
+      renderingPipeline.bloomKernel=48;
+      renderingPipeline.imageProcessingEnabled=false;
+      if(renderingPipeline.sharpenEnabled!==undefined)renderingPipeline.sharpenEnabled=!isMobile;
+    }
+  }catch(postError){console.warn('Post-processing fallback:',postError);}
+  if(scene.performancePriority!==undefined&&B.ScenePerformancePriority)scene.performancePriority=B.ScenePerformancePriority.Intermediate;
   return scene;
 }
 function setToast(message) {
@@ -548,10 +568,18 @@ function updateHud() {
 }
 function resetRun() {
   elapsed=0;score=0;checkpointIndex=0;heading=0;speed=0;
+  discoveriesFound.clear();
   playerPosition.x=routeX(START_Z);playerPosition.z=START_Z;
   trickRoot.rotation.set(0,0,0);
-  playerRoot.position=V(playerPosition.x,terrainHeight(playerPosition.x,START_Z),START_Z);
-  playerRoot.rotation.y=0;
+  playerRoot.position.copyFrom(V(playerPosition.x,terrainHeight(playerPosition.x,START_Z)+.5,START_Z));
+  playerRoot.rotationQuaternion=B.Quaternion.Identity();
+  if(playerPhysics){
+    playerPhysics.body.setLinearVelocity(V(0,0,0));
+    playerPhysics.body.setAngularVelocity(V(0,0,0));
+    playerPhysics.body.setAngularDamping(7.5);
+    playerPhysics.body.setLinearDamping(.16);
+    playerPhysics.body.wakeUp();
+  }
   Object.keys(input).forEach(k=>{if(k!=='stick')input[k]=false;});
   activePointers.clear();input.stick=0;boostToastShown=false;
   updateHud();
@@ -607,27 +635,47 @@ function updatePlayer(dt) {
   else speed*=Math.exp(-.42*dt);
   if(boosting&&!forward&&speed>0)speed+=cfg.accel*.2*dt;
   speed=clamp(speed,-5,cfg.max);
-  heading+=steer*cfg.turn*(.35+Math.min(Math.abs(speed)/20,.75))*dt;
+  const yawRate=steer*cfg.turn*(.35+Math.min(Math.abs(speed)/20,.75));
+  heading+=yawRate*dt;
   const fx=Math.sin(heading),fz=Math.cos(heading);
-  playerPosition.x+=fx*speed*dt;
-  playerPosition.z+=fz*speed*dt;
-  playerPosition.x=clamp(playerPosition.x,-1980,1980);
-  playerPosition.z=clamp(playerPosition.z,START_Z-50,FINISH_Z+20);
-  if(Math.abs(playerPosition.x-routeX(playerPosition.z))>30)speed*=Math.exp(-.95*dt);
 
-  while(checkpointIndex<CHECKPOINT_Z.length&&playerPosition.z>=CHECKPOINT_Z[checkpointIndex]){
+  // Havok owns the vehicle body. The controller requests velocity while collisions,
+  // gravity and terrain contact are resolved by the physics engine.
+  if(playerPhysics){
+    const current=playerPhysics.body.getLinearVelocity();
+    const blend=1-Math.exp(-dt*(boosting?8.0:5.0));
+    const targetX=fx*speed,targetZ=fz*speed;
+    playerPhysics.body.setLinearVelocity(V(lerp(current.x,targetX,blend),current.y,lerp(current.z,targetZ,blend)));
+    playerPhysics.body.setAngularVelocity(V(0,yawRate,0));
+    playerPhysics.body.wakeUp();
+  }
+
+  playerPosition.x=playerRoot.position.x;
+  playerPosition.z=playerRoot.position.z;
+  if(Math.abs(playerPosition.x-routeX(playerPosition.z))>30)speed*=Math.exp(-.95*dt);
+  if(activityMode==='route'&&playerPosition.z>=FINISH_Z)completeRun();
+  if(activityMode==='free'){
+    if(Math.abs(playerPosition.x)>1940||playerPosition.z<START_Z-80||playerPosition.z>FINISH_Z+450){
+      speed*=Math.exp(-2.4*dt);
+    }
+  }
+
+  while(activityMode==='route'&&checkpointIndex<CHECKPOINT_Z.length&&playerPosition.z>=CHECKPOINT_Z[checkpointIndex]){
     checkpointIndex++;score+=250;setToast('到达观景标记 '+checkpointIndex+' / 6 · +250 分');
   }
-  if(playerPosition.z>=FINISH_Z)completeRun();
-
   const ground=terrainHeight(playerPosition.x,playerPosition.z);
-  playerRoot.position.x=playerPosition.x;
-  playerRoot.position.y=ground;
-  playerRoot.position.z=playerPosition.z;
-  playerRoot.rotation.y=heading;
   trickRoot.rotation.set(0,0,-steer*.045);
-  playerRoot.rotation.z=-steer*.035;
+  playerRoot.rotation.z=-steer*.025;
   riderRoot.position.y=Math.sin(sceneTime*8)*Math.min(.018,Math.abs(speed)*.0007);
+  if(riderRig.armL&&riderRig.armR){
+    const rideCycle=sceneTime*(2.2+Math.abs(speed)*.16);
+    riderRig.armL.rotation.x=Math.sin(rideCycle)*.045;
+    riderRig.armR.rotation.x=-Math.sin(rideCycle)*.045;
+    riderRig.armL.rotation.y=-steer*.12;
+    riderRig.armR.rotation.y=-steer*.12;
+    riderRig.legL.rotation.x=mode==='bike'?Math.sin(rideCycle)*.18:0;
+    riderRig.legR.rotation.x=mode==='bike'?Math.sin(rideCycle+Math.PI)*.18:0;
+  }
   if(wheelFront&&mode==='bike'){
     const roll=speed*dt/.575;
     wheelFront.rotate(B.Axis.X,roll,B.Space.LOCAL);
@@ -638,6 +686,8 @@ function updatePlayer(dt) {
   camera.position=B.Vector3.Lerp(camera.position,desired,1-Math.exp(-dt*3.4));
   const look=playerRoot.position.add(V(Math.sin(heading)*3,1.8,Math.cos(heading)*5));
   camera.setTarget(look);
+  updateDiscoveries();
+  updateWorldEnvironment(dt);
   updateHud();
 }
 function bindHold(button,key) {
@@ -734,7 +784,9 @@ async function boot() {
   try {
     if(!B)throw new Error('本地 Babylon.js 引擎未加载：请确认 vendor/babylon.js 已发布。');
     if(!B.Engine.IsSupported)throw new Error('当前浏览器没有可用的 WebGL 图形加速，请在浏览器设置中启用硬件加速。');
-    $('bootText').textContent='初始化 Babylon.js 3D 图形引擎…';
+    $('bootText').textContent='初始化 Havok 物理引擎与 Babylon.js…';
+    if(typeof window.HavokPhysics!=='function')throw new Error('本地 Havok 物理模块没有加载，请检查 vendor/HavokPhysics_umd.js。');
+    havokInstance=await window.HavokPhysics({locateFile:(file)=>new URL('./vendor/'+file,window.location.href).href});
     engine=new B.Engine(canvas,true,{
       preserveDrawingBuffer:false,
       stencil:true,
@@ -746,8 +798,7 @@ async function boot() {
     engine.setHardwareScalingLevel(isMobile?1.15:1);
     $('bootText').textContent='生成阿尔卑斯山脉与连续雪道…';
     buildScene();
-    $('bootText').textContent='加载高精度山地车手模型与贴图…';
-    await loadMountainBikerAsset();
+    $('bootText').textContent='加载低多边形卡通角色与物理碰撞…';
     setupControls();
     resetRun();
     $('bootText').textContent='完成角色模型、光照与碰撞路线…';
