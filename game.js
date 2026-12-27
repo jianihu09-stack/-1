@@ -209,11 +209,28 @@ function makeHutsAndRidges() {
     const peak=B.MeshBuilder.CreateCylinder('Distant alpine summit '+i,{height:180+seeded(i,93)*170,diameterTop:0,diameterBottom:170+seeded(i,13)*100,tessellation:7},scene);
     peak.position=V(x,y+75,z);peak.rotation.y=seeded(i,45)*TAU;peak.material=ridgeMat;peak.isPickable=false;
   }
-  for(let i=0;i<9;i++){
-    const z=-1450+i*360,x=routeX(z)+(i%2?25:-25),y=terrainHeight(x,z);
-    const pad=B.MeshBuilder.CreateBox('Alpine launch ramp '+i,{width:25,height:1.4,depth:19},scene);
-    pad.position=V(x,y+1.15,z+2);pad.rotation.x=.12;pad.material=ice;pad.isPickable=false;
+  // Safe roadside rest stops and lookout decks.
+  const deckMat=mat('Lookout deck timber','#806f59',.9);
+  const railMat=mat('Lookout railing','#d2ddd4',.52,.12);
+  const iceMat=mat('Frozen lake surface','#8dbdc9',.22,.16);
+  for(let i=0;i<6;i++){
+    const z=-1180+i*560;
+    const side=i%2===0?1:-1;
+    const x=routeX(z)+side*62;
+    const y=terrainHeight(x,z);
+    box('Lookout platform '+i,sceneRoot,[x,y+1.0,z],[17,1.1,14],deckMat);
+    box('Lookout rail back '+i,sceneRoot,[x,y+3.0,z-6.5],[17,.18,.18],railMat);
+    box('Lookout rail side A '+i,sceneRoot,[x-side*8.2,y+3.0,z],[.18,.18,13],railMat);
+    box('Lookout rail side B '+i,sceneRoot,[x+side*8.2,y+3.0,z],[.18,.18,13],railMat);
+    box('Lookout bench seat '+i,sceneRoot,[x,y+2.0,z+2.6],[4.5,.3,1.0],wood);
   }
+  // A distant frozen lake adds a recognizable alpine landmark.
+  const lake=B.MeshBuilder.CreateCylinder('Frozen alpine lake',{height:1,diameter:330,tessellation:72},scene);
+  lake.position=V(880,terrainHeight(880,1020)+.3,1020);
+  lake.scaling.y=.18;lake.material=iceMat;lake.isPickable=false;
+  const lakeEdge=B.MeshBuilder.CreateTorus('Frozen lake shore',{diameter:330,thickness:2.5,tessellation:72},scene);
+  lakeEdge.position=V(880,terrainHeight(880,1020)+.12,1020);
+  lakeEdge.scaling.y=.18;lakeEdge.material=ice;lakeEdge.isPickable=false;
 }
 function makeCheckpoints() {
   const postMat=mat('Checkpoint ivory','#e4eee7',.4);
@@ -381,6 +398,29 @@ async function loadMountainBikerAsset() {
     return false;
   }
 }
+function makeSkyDome() {
+  const texture=new B.DynamicTexture('Alpine sky gradient',{width:1024,height:512},scene,false);
+  const c=texture.getContext();
+  const gradient=c.createLinearGradient(0,0,0,512);
+  gradient.addColorStop(0,'#4f8098');
+  gradient.addColorStop(.48,'#9dbbc4');
+  gradient.addColorStop(.78,'#d9d8c9');
+  gradient.addColorStop(1,'#f0e4cf');
+  c.fillStyle=gradient;c.fillRect(0,0,1024,512);
+  c.fillStyle='rgba(255,247,218,.16)';
+  for(let i=0;i<7;i++){
+    const x=90+i*142,y=105+(i%3)*45;
+    c.beginPath();c.ellipse(x,y,65+(i%2)*28,12+(i%3)*7,0,0,TAU);c.fill();
+  }
+  texture.update(false);
+  const skyMat=new B.StandardMaterial('Alpine sky material',scene);
+  skyMat.diffuseTexture=texture;skyMat.emissiveTexture=texture;
+  skyMat.disableLighting=true;skyMat.backFaceCulling=false;
+  skyMat.specularColor=B.Color3.Black();
+  const dome=B.MeshBuilder.CreateSphere('Alpine sky dome',{diameter:7800,segments:24},scene);
+  dome.material=skyMat;dome.isPickable=false;dome.infiniteDistance=true;
+  dome.renderingGroupId=0;
+}
 function buildScene() {
   scene=new B.Scene(engine);
   scene.clearColor=new B.Color4(.58,.76,.84,1);
@@ -392,6 +432,7 @@ function buildScene() {
   scene.imageProcessingConfiguration.toneMappingType=B.ImageProcessingConfiguration.TONEMAPPING_ACES;
   scene.imageProcessingConfiguration.exposure=1.15;
   scene.imageProcessingConfiguration.contrast=1.12;
+  makeSkyDome();
 
   const hemi=new B.HemisphericLight('Alpine ambient',V(0,1,0),scene);
   hemi.intensity=.78;
@@ -519,6 +560,7 @@ function updatePlayer(dt) {
   playerRoot.position.z=playerPosition.z;
   playerRoot.rotation.y=heading;
   trickRoot.rotation.set(0,0,-steer*.045);
+  playerRoot.rotation.z=-steer*.035;
   riderRoot.position.y=Math.sin(sceneTime*8)*Math.min(.018,Math.abs(speed)*.0007);
   if(wheelFront&&mode==='bike'){
     const roll=speed*dt/.575;
