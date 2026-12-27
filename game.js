@@ -20,6 +20,7 @@ const MODES = {
 let engine, scene, camera, shadowGenerator;
 let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup;
 let wheelFront, wheelRear, playerMeshes = [];
+let importedBikeGroup = null, importedBikeLoaded = false;
 let mode = 'bike', selectedMode = 'bike', state = 'menu';
 let elapsed = 0, score = 0, checkpointIndex = 0;
 let heading = 0, speed = 0, jumpHeight = 0, verticalSpeed = 0, airtime = 0;
@@ -312,12 +313,57 @@ function makeCharacter() {
 }
 function setModeVisibility(next) {
   mode=next;
-  if(bikeGroup)bikeGroup.setEnabled(next==='bike');
+  const showProceduralBike=next==='bike'&&!importedBikeLoaded;
+  if(bikeGroup)bikeGroup.setEnabled(showProceduralBike);
+  if(riderRoot)riderRoot.setEnabled(next!=='bike'||!importedBikeLoaded);
   if(snowGroup)snowGroup.setEnabled(next==='snow');
   if(glideGroup)glideGroup.setEnabled(next==='glide');
+  if(importedBikeGroup)importedBikeGroup.setEnabled(next==='bike'&&importedBikeLoaded);
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===next));
   document.querySelectorAll('[data-select-mode]').forEach(b=>b.classList.toggle('selected',b.dataset.selectMode===next));
   $('modeName').textContent=MODES[next].name;
+}
+async function loadMountainBikerAsset() {
+  if(!B.SceneLoader||!B.SceneLoader.ImportMeshAsync) {
+    console.warn('Babylon glTF loader unavailable; using procedural rider.');
+    return false;
+  }
+  try {
+    const result=await B.SceneLoader.ImportMeshAsync(null,'./vendor/models/','mountain-biker.glb',scene);
+    const topLevel=result.meshes.filter(m=>!m.parent||m.parent===scene);
+    if(!topLevel.length)throw new Error('GLB model has no root node.');
+    importedBikeGroup=new B.TransformNode('Imported CC0 mountain biker',scene);
+    importedBikeGroup.parent=trickRoot;
+    topLevel.forEach(m=>{m.parent=importedBikeGroup;});
+    const renderMeshes=result.meshes.filter(m=>typeof m.getTotalVertices==='function'&&m.getTotalVertices()>0);
+    if(!renderMeshes.length)throw new Error('GLB model contains no renderable mesh.');
+    let min=V(Infinity,Infinity,Infinity),max=V(-Infinity,-Infinity,-Infinity);
+    renderMeshes.forEach(m=>{
+      m.isPickable=false;
+      m.computeWorldMatrix(true);
+      const bb=m.getBoundingInfo().boundingBox;
+      min=B.Vector3.Minimize(min,bb.minimumWorld);
+      max=B.Vector3.Maximize(max,bb.maximumWorld);
+    });
+    const modelHeight=Math.max(.01,max.y-min.y);
+    const scale=2.12/modelHeight;
+    importedBikeGroup.scaling=V(scale,scale,scale);
+    importedBikeGroup.position=V(-(min.x+max.x)*.5*scale,-min.y*scale,-(min.z+max.z)*.5*scale);
+    renderMeshes.forEach(m=>{
+      m.receiveShadows=true;
+      if(shadowGenerator)shadowGenerator.addShadowCaster(m);
+    });
+    importedBikeLoaded=true;
+    setModeVisibility(mode);
+    console.info('CC0 mountain biker GLB loaded:',renderMeshes.length,'meshes');
+    return true;
+  } catch(error) {
+    console.warn('Mountain biker GLB could not be loaded; using procedural fallback.',error);
+    if(importedBikeGroup){importedBikeGroup.dispose(false,true);importedBikeGroup=null;}
+    importedBikeLoaded=false;
+    setModeVisibility(mode);
+    return false;
+  }
 }
 function buildScene() {
   scene=new B.Scene(engine);
@@ -616,6 +662,8 @@ async function boot() {
     engine.setHardwareScalingLevel(isMobile?1.15:1);
     $('bootText').textContent='生成阿尔卑斯山脉与连续雪道…';
     buildScene();
+    $('bootText').textContent='加载高精度山地车手模型与贴图…';
+    await loadMountainBikerAsset();
     setupControls();
     resetRun();
     $('bootText').textContent='完成角色模型、光照与碰撞路线…';
