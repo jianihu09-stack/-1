@@ -21,9 +21,9 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const V = (x, y, z) => new B.Vector3(x, y, z);
 const C = (hex) => B.Color3.FromHexString(hex);
 const MODES = {
-  bike: { name: '山地慢行车', max: 10, accel: 5.5, turn: 0.82, grip: 8.0 },
-  snow: { name: '雪地观光车', max: 10, accel: 4.8, turn: 0.72, grip: 10.0 },
-  tour: { name: '山谷接驳车', max: 8, accel: 4.2, turn: 0.66, grip: 12.0 }
+  bike: { name: '山地自行车', max: 10, accel: 5.5, turn: 0.82, grip: 8.0 },
+  snow: { name: '单板滑雪', max: 10, accel: 4.8, turn: 0.72, grip: 10.0 },
+  tour: { name: '双板滑雪', max: 8, accel: 4.2, turn: 0.66, grip: 12.0 }
 };
 let engine, scene, camera, shadowGenerator;
 let havokInstance=null, terrainPhysics=null, playerPhysics=null, renderingPipeline=null, physicsEnabled=false;
@@ -499,35 +499,28 @@ function makeCharacter() {
   tube('Bike pedal left',bikeGroup,[[-.26,.47,-.05],[-.42,.47,-.05]],.045,rubber);
   tube('Bike pedal right',bikeGroup,[[.26,.69,-.05],[.42,.69,-.05]],.045,rubber);
 
-  const snowBody=mat('Snow tour vehicle body','#c8e1e5',.55,.08);
-  const snowGlass=mat('Snow tour vehicle glass','#4d6f78',.22,.22);
-  const snowTrack=mat('Snow tour vehicle track','#20292b',.95);
-  snowGroup=new B.TransformNode('Snow resort tour vehicle',scene);snowGroup.parent=trickRoot;
-  box('Snow tour chassis',snowGroup,[0,.55,0],[1.65,.56,2.25],snowTrack);
-  box('Snow tour lower body',snowGroup,[0,.88,.05],[1.72,.62,2.1],snowBody);
-  box('Snow tour cabin',snowGroup,[0,1.55,-.05],[1.42,.82,1.18],snowBody);
-  box('Snow tour front window',snowGroup,[0,1.62,.56],[1.18,.52,.045],snowGlass);
-  box('Snow tour left window',snowGroup,[-.73,1.62,-.04],[.045,.5,.9],snowGlass);
-  box('Snow tour right window',snowGroup,[.73,1.62,-.04],[.045,.5,.9],snowGlass);
-  box('Snow tour roof',snowGroup,[0,2.0,-.05],[1.55,.12,1.28],boardTop);
-  for(let side of [-1,1]){
-    box('Snow track '+side,snowGroup,[side*.88,.35,0],[.22,.58,2.35],snowTrack);
-    for(let z of [-.78,0,.78]) sphere('Snow track wheel '+side+' '+z,snowGroup,[side*.9,.36,z],[.24,.3,.24],rubber,12);
+  snowGroup=new B.TransformNode('Snowboard equipment',scene);snowGroup.parent=trickRoot;
+  const snowboardBase=B.MeshBuilder.CreateBox('Snowboard composite base',{width:.43,height:.1,depth:2.22},scene);
+  snowboardBase.parent=snowGroup;snowboardBase.position=V(0,.13,0);snowboardBase.material=boardMat;
+  const snowboardDeck=B.MeshBuilder.CreateBox('Snowboard top sheet',{width:.35,height:.035,depth:1.92},scene);
+  snowboardDeck.parent=snowGroup;snowboardDeck.position=V(0,.2,0);snowboardDeck.material=boardTop;
+  for(const z of [-1.02,1.02]){
+    const tip=B.MeshBuilder.CreateSphere('Snowboard raised tip',{diameter:1,segments:8},scene);
+    tip.parent=snowGroup;tip.position=V(0,.17,z);tip.scaling=V(.2,.09,.2);tip.material=boardMat;
   }
-  const tourBody=mat('Panorama tour vehicle body','#7b9d90',.48,.12);
-  const tourGlass=mat('Panorama tour vehicle glass','#35545b',.18,.28);
-  const tourTrim=mat('Panorama tour vehicle trim','#d7e9df',.35,.16);
-  glideGroup=new B.TransformNode('Alpine panorama rover',scene);glideGroup.parent=trickRoot;
-  box('Panorama rover chassis',glideGroup,[0,.52,0],[1.72,.48,2.35],rubber);
-  box('Panorama rover body',glideGroup,[0,.94,0],[1.8,.62,2.3],tourBody);
-  box('Panorama rover cabin',glideGroup,[0,1.54,-.12],[1.55,.72,1.3],tourGlass);
-  box('Panorama rover windshield',glideGroup,[0,1.53,.55],[1.34,.52,.05],tourGlass);
-  box('Panorama rover roof',glideGroup,[0,1.94,-.12],[1.72,.12,1.48],tourTrim);
-  box('Panorama rover front bumper',glideGroup,[0,.66,1.2],[1.9,.18,.16],tourTrim);
-  for(let side of [-1,1])for(let z of [-.78,.82]){
-    const wheel=B.MeshBuilder.CreateCylinder('Panorama rover wheel '+side+' '+z,{height:.22,diameter:.58,tessellation:16},scene);
-    wheel.parent=glideGroup;wheel.position=V(side*.91,.35,z);wheel.rotation.z=Math.PI/2;wheel.material=rubber;
-    sphere('Panorama rover hub '+side+' '+z,glideGroup,[side*1.03,.35,z],[.13,.13,.13],metal,12);
+  for(const x of [-.09,.09]){
+    box('Snowboard binding',snowGroup,[x,.27,.28],[.13,.08,.28],orange);
+  }
+
+  glideGroup=new B.TransformNode('Pair of alpine skis',scene);glideGroup.parent=trickRoot;
+  const skiBase=mat('Alpine ski base','#253a43',.34,.18);
+  const skiTop=mat('Alpine ski top','#d7e8e0',.42,.12);
+  for(const side of [-1,1]){
+    box('Alpine ski base '+side,glideGroup,[side*.2,.13,0],[.14,.08,2.34],skiBase);
+    box('Alpine ski top sheet '+side,glideGroup,[side*.2,.19,-.02],[.105,.035,2.12],skiTop);
+    const tip=B.MeshBuilder.CreateSphere('Alpine ski rounded tip '+side,{diameter:1,segments:8},scene);
+    tip.parent=glideGroup;tip.position=V(side*.2,.17,1.12);tip.scaling=V(.07,.07,.19);tip.material=skiTop;
+    box('Alpine ski binding '+side,glideGroup,[side*.2,.27,.28],[.14,.08,.3],orange);
   }
 
   playerMeshes=[riderRoot,bikeGroup,snowGroup,glideGroup];
@@ -983,6 +976,8 @@ function updatePlayer(dt) {
     riderRig.armR.rotation.x=-Math.sin(rideCycle)*.045;
     riderRig.armL.rotation.y=-steer*.12;
     riderRig.armR.rotation.y=-steer*.12;
+    riderRig.armL.rotation.z=mode==='bike'?0:-.34;
+    riderRig.armR.rotation.z=mode==='bike'?0:.34;
     riderRig.legL.rotation.x=mode==='bike'?Math.sin(rideCycle)*.18:0;
     riderRig.legR.rotation.x=mode==='bike'?Math.sin(rideCycle+Math.PI)*.18:0;
   }
@@ -1055,6 +1050,7 @@ function setupControls() {
   $('menuButton').addEventListener('click',returnToMenu);
   $('finishMenuButton').addEventListener('click',returnToMenu);
   document.querySelectorAll('[data-select-mode]').forEach(b=>b.addEventListener('click',()=>{
+    playUiSound();
     selectedMode=b.dataset.selectMode;
     document.querySelectorAll('[data-select-mode]').forEach(x=>x.classList.toggle('selected',x===b));
   }));
@@ -1063,6 +1059,7 @@ function setupControls() {
     document.querySelectorAll('[data-activity]').forEach(x=>x.classList.toggle('selected',x===b));
   }));
   document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{
+    playUiSound();
     selectedMode=b.dataset.mode;
     setModeVisibility(selectedMode);
   }));
