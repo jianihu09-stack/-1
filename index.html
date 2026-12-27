@@ -1,63 +1,81 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no" />
-  <meta name="theme-color" content="#0a1820" />
-  <meta name="description" content="RIDGELINE · 阿尔卑斯山地世界 V2.2" />
-  <title>RIDGELINE · ALPINE ARCADE V2.2</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#172a30">
+<meta name="description" content="RIDGELINE 山地运动街机游戏">
+<title>RIDGELINE · 山地极限</title>
+<link rel="stylesheet" href="./game.css">
 </head>
 <body>
-  <canvas id="gameCanvas" aria-label="RIDGELINE 3D game"></canvas>
-  <div id="boot" class="screen-cover">
-    <div class="boot-card"><div class="brand-mini">RIDGELINE <span>V2.2</span></div><div class="boot-title">正在构建阿尔卑斯世界</div><div class="boot-track"><i></i></div><div id="bootText">加载本地游戏引擎与物理模块…</div></div>
-  </div>
-  <div id="errorScreen" class="screen-cover hidden">
-    <div class="boot-card error-card"><div class="brand-mini">RIDGELINE <span>V2.2</span></div><h2>游戏启动失败</h2><p id="errorText">未知错误</p><button class="ui-btn primary" onclick="location.reload()">重新加载</button></div>
-  </div>
-  <div id="hud" class="hud hidden">
-    <div class="hud-top">
-      <div class="brand-mark"><b>R</b><span>RIDGELINE<small>ALPINE ARCADE</small></span></div>
-      <div class="mode-tabs"><button data-mode="bike" class="active">山地车</button><button data-mode="snow">雪地滑行</button><button data-mode="glide">幻翼滑翔</button></div>
-      <button id="pauseButton" class="pause-button" aria-label="暂停">Ⅱ</button>
+<canvas id="game" aria-label="RIDGELINE 山地游戏画面"></canvas>
+<section id="menu" class="screen">
+  <div class="menu-tag">THE ALPINE RANGE · RIDGELINE</div>
+  <div class="panel">
+    <div class="eyebrow">FIND YOUR OWN LINE</div>
+    <div class="logo">RIDGE<span>LINE</span></div>
+    <div class="subtitle">阿尔卑斯 · 山地运动世界</div>
+    <p class="intro">穿越雪峰、森林与高山雪道。选择运动方式，挑战检查点，在终点刷新你的成绩。</p>
+    <div class="mode-select">
+      <button class="selected" data-menu-mode="bike"><b>01</b><span>山地车</span><small>RIDGE BIKE</small></button>
+      <button data-menu-mode="snow"><b>02</b><span>雪地滑行</span><small>SNOW GLIDE</small></button>
+      <button data-menu-mode="glide"><b>03</b><span>幻翼滑翔</span><small>WING GLIDE</small></button>
     </div>
-    <div class="race-panel glass">
-      <div class="race-label">ALPINE CIRCUIT · STAGE 01</div>
-      <div class="race-values"><div><strong id="timeValue">00:00.0</strong><small>TIME</small></div><div><strong id="speedValue">0</strong><small>KM/H</small></div><div><strong id="scoreValue">0</strong><small>SCORE</small></div></div>
-      <div class="progress-track"><i id="progressFill"></i></div>
-      <div class="race-foot"><span id="checkpointValue">CHECKPOINT 0 / 6</span><span id="controlValue">STEER · DRIVE · JUMP · TRICKS</span></div>
-    </div>
-    <div id="toast" class="toast"></div>
-    <div class="touch-ui" id="touchUi">
-      <div id="stickBase" class="stick-base" aria-label="左右转向"><div id="stickKnob" class="stick-knob"></div></div>
-      <div class="drive-buttons" aria-label="驾驶操作">
-        <button class="control-button forward-button" data-control="forward" aria-label="前进">▲<small>前进</small></button>
-        <button class="control-button reverse-button" data-control="reverse" aria-label="后退">▼<small>后退</small></button>
-        <button class="control-button jump-button" data-control="jump" aria-label="跳跃">⤒<small>跳跃</small></button>
-      </div>
-    </div>
-    <div class="desktop-hint">A/D 或 ←/→：转向 · W/↑：前进 · S/↓：后退 · Space：跳跃 · 空中按住跳跃+方向/前后：特技 · P/ESC：暂停</div>
+    <button id="startBtn" class="primary">进入山谷　↗</button>
+    <div class="note">触屏：左侧转向摇杆 · 右侧前进、后退、跳跃 · 空中再次组合按键触发特技</div>
   </div>
-  <div id="menuScreen" class="screen-cover menu-cover hidden">
-    <div class="menu-scene-tag">THE ALPINE RANGE · OPEN WORLD</div>
-    <div class="menu-card">
-      <div class="eyebrow">EXPLORE YOUR OWN LINE</div>
-      <h1>RIDGE<span>LINE</span></h1>
-      <div class="menu-subtitle">阿尔卑斯 · 自由山地世界</div>
-      <p>穿越雪峰、森林、冰川与山谷。选择一种街机模式，探索这片连续生成的高山世界。</p>
-      <div class="mode-select">
-        <button data-select-mode="bike" class="selected"><b>01</b><span>山地车<small>RIDGE BIKE</small></span></button>
-        <button data-select-mode="snow"><b>02</b><span>雪地滑行<small>SNOW GLIDE</small></span></button>
-        <button data-select-mode="glide"><b>03</b><span>幻翼滑翔<small>FANTASY GLIDE</small></span></button>
-      </div>
-      <button id="startButton" class="ui-btn primary start-button">进入山谷 <span>↗</span></button>
-      <div class="menu-note">单人街机体验 · 独立方向、前进、后退与跳跃 · 空中组合特技 · 自动保存本地最佳成绩</div>
+  <div class="menu-bottom"><span>RIDGELINE · STANDALONE EDITION</span><span>无需安装 · 手机浏览器直接运行</span></div>
+</section>
+<section id="hud" class="hud hidden">
+  <div class="topbar">
+    <div class="brand">RIDGELINE<small>ALPINE ARCADE</small></div>
+    <div class="live-modes">
+      <button class="active" data-live-mode="bike">山地车</button>
+      <button data-live-mode="snow">雪地</button>
+      <button data-live-mode="glide">滑翔</button>
     </div>
-    <div class="menu-bottom"><span>RIDGELINE / V2.2 PLAYCANVAS</span><span>WEBGPU / WEBGL2 · RAPIER PHYSICS</span></div>
+    <button id="pauseBtn" class="pause-btn" aria-label="暂停">Ⅱ</button>
   </div>
-  <div id="pauseScreen" class="screen-cover modal-cover hidden"><div class="modal-card"><div class="eyebrow">TAKE A BREATH</div><h2>暂停中</h2><p>山谷还在这里，旅程随时可以继续。</p><button id="resumeButton" class="ui-btn primary">继续探索</button><button id="restartButton" class="ui-btn secondary">重新开始</button><button id="menuButton" class="ui-btn secondary">返回主菜单</button></div></div>
-  <div id="finishScreen" class="screen-cover modal-cover hidden"><div class="modal-card"><div class="eyebrow">STAGE COMPLETE</div><h2>抵达山谷</h2><p>你完成了这段高山旅程。</p><div class="final-stats"><div><small>TIME</small><b id="finalTime">00:00.0</b></div><div><small>SCORE</small><b id="finalScore">0</b></div><div><small>BEST</small><b id="bestTime">--:--.-</b></div></div><button id="againButton" class="ui-btn primary">再跑一次</button><button id="finishMenuButton" class="ui-btn secondary">返回主菜单</button></div></div>
-  <div class="vignette"></div>
-  <script type="module" src="./main.js"></script>
+  <div class="stats">
+    <div class="stats-head">ALPINE CIRCUIT · STAGE 01</div>
+    <div class="stats-row">
+      <div><strong id="time">00:00.0</strong><small>时间</small></div>
+      <div><strong id="speed">0</strong><small>KM/H</small></div>
+      <div><strong id="score">0</strong><small>积分</small></div>
+    </div>
+    <div class="bar"><i id="progress"></i></div>
+    <div class="stats-foot"><span id="checkpoint">检查点 0 / 6</span><span>方向 · 驾驶 · 跳跃 · 特技</span></div>
+  </div>
+  <div id="toast" class="toast"></div>
+  <div id="stick" class="stick" aria-label="左右转向"><div id="stickKnob" class="stick-knob"></div></div>
+  <div class="drive">
+    <button id="forwardBtn" class="forward">▲<small>前进</small></button>
+    <button id="reverseBtn" class="reverse">▼<small>后退</small></button>
+    <button id="jumpBtn" class="jump">⤒<small>跳跃</small></button>
+  </div>
+  <div class="hint">A / D 转向　W 前进　S 后退　Space 跳跃　1 / 2 / 3 切换模式　P 暂停</div>
+</section>
+<section id="pause" class="screen modal hidden">
+  <div class="panel">
+    <div class="eyebrow">TAKE A BREATH</div><h2>暂停中</h2><p>旅程已经暂停。</p>
+    <button id="resumeBtn" class="primary">继续游戏</button>
+    <button id="restartBtn" class="secondary">重新开始</button>
+    <button id="menuBtn" class="secondary">返回主菜单</button>
+  </div>
+</section>
+<section id="finish" class="screen modal hidden">
+  <div class="panel">
+    <div class="eyebrow">STAGE COMPLETE</div><h2>抵达山谷</h2><p>你完成了这段高山旅程。</p>
+    <div class="result">
+      <div><small>用时</small><b id="resultTime">00:00.0</b></div>
+      <div><small>积分</small><b id="resultScore">0</b></div>
+      <div><small>最佳</small><b id="resultBest">--:--.-</b></div>
+    </div>
+    <button id="againBtn" class="primary">再跑一次</button>
+    <button id="finishMenuBtn" class="secondary">返回主菜单</button>
+  </div>
+</section>
+<script src="./game.js" defer></script>
 </body>
 </html>
