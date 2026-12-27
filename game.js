@@ -751,18 +751,35 @@ function renderJournal() {
   });
   $('journalProgress').textContent=discoveriesFound.size+' / '+DISCOVERY_POINTS.length+' 处景点已发现';
 }
+function clearDrivingInput() {
+  Object.keys(input).forEach(k=>{if(k!=='stick')input[k]=false;});
+  input.stick=0;
+  activePointers.clear();
+  if($('stickKnob'))$('stickKnob').style.left='50%';
+  document.querySelectorAll('.control-button').forEach(b=>b.classList.remove('pressed'));
+}
+function stopPlayerMotion() {
+  clearDrivingInput();
+  if(playerPhysics){
+    playerPhysics.body.setLinearVelocity(V(0,0,0));
+    playerPhysics.body.setAngularVelocity(V(0,0,0));
+  }
+}
 function openJournal() {
   if(state!=='playing')return;
   journalReturnState=state;
+  stopPlayerMotion();
   state='journal';
   renderJournal();
   $('journalScreen').classList.remove('hidden');
 }
 function closeJournal() {
   if(state!=='journal')return;
+  stopPlayerMotion();
   state=journalReturnState==='playing'?'playing':'paused';
   $('journalScreen').classList.add('hidden');
 }
+
 function updateHud() {
   $('timeValue').textContent=fmtTime(elapsed);
   $('speedValue').textContent=String(Math.round(Math.abs(speed)*3.6));
@@ -816,6 +833,7 @@ function startGame() {
 }
 function pauseGame() {
   if(state!=='playing')return;
+  stopPlayerMotion();
   state='paused';$('pauseScreen').classList.remove('hidden');
 }
 function resumeGame() {
