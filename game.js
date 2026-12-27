@@ -29,6 +29,7 @@ let engine, scene, camera, shadowGenerator;
 let havokInstance=null, terrainPhysics=null, playerPhysics=null, renderingPipeline=null;
 let sunLight=null, ambientLight=null;
 let riderRig={};
+let cloudNodes=[];
 let discoveriesFound=new Set();
 let activityMode='route', selectedActivity='route';
 let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup;
@@ -116,7 +117,7 @@ function tube(name, parent, points, radius, material, tessellation = 8) {
   return m;
 }
 function makeTerrain() {
-  const segments = isMobile ? 128 : 160;
+  const segments = isMobile ? 128 : 192;
   const half = 2000, size = 4000, step = size / segments;
   const positions = [], indices = [], colors = [], normals = [];
   for (let iz=0; iz<=segments; iz++) {
@@ -130,7 +131,8 @@ function makeTerrain() {
       else if(h>96) rgb=[.57+grain,.66+grain,.65+grain];
       else if(h>52) rgb=[.39+grain,.55+grain,.43+grain];
       else rgb=[.28+grain,.42+grain,.32+grain];
-      colors.push(clamp(rgb[0],0,1),clamp(rgb[1],0,1),clamp(rgb[2],0,1),1);
+      const biomeTint=z < -1050 ? [1.0,1.02,1.05] : z < -260 ? [.91,1.02,.93] : z < 700 ? [1.03,1.0,.87] : [.88,1.0,1.05];
+      colors.push(clamp(rgb[0]*biomeTint[0],0,1),clamp(rgb[1]*biomeTint[1],0,1),clamp(rgb[2]*biomeTint[2],0,1),1);
     }
   }
   const row=segments+1;
@@ -193,7 +195,7 @@ function makeForest() {
   const pine3=B.MeshBuilder.CreateCylinder('Tree crown source',{height:7,diameterTop:0,diameterBottom:4.1,tessellation:8},scene);
   pine3.material=pineMatA;pine3.position.y=-1200;pine3.isPickable=false;
   let made=0, tries=0;
-  while(made<(isMobile?270:430) && tries<1800) {
+  while(made<(isMobile?320:650) && tries<2400) {
     tries++;
     const x=-1880+seeded(tries,5)*3760;
     const z=-1880+seeded(tries,12)*3760;
@@ -213,7 +215,7 @@ function makeForest() {
   const rockMat=mat('Granite','#737c7b',.98);
   const rockSource=B.MeshBuilder.CreateIcoSphere('Rock source',{radius:1,subdivisions:1},scene);
   rockSource.material=rockMat;rockSource.position.y=-1200;rockSource.isPickable=false;
-  for(let i=0;i<(isMobile?100:180);i++){
+  for(let i=0;i<(isMobile?120:240);i++){
     const x=-1910+seeded(i,71)*3820,z=-1900+seeded(i,88)*3800;
     if(Math.abs(x-routeX(z))<28) continue;
     const y=terrainHeight(x,z), sc=2+seeded(i,99)*7;
@@ -486,6 +488,18 @@ function makeSkyDome() {
   const dome=B.MeshBuilder.CreateSphere('Alpine sky dome',{diameter:7800,segments:24},scene);
   dome.material=skyMat;dome.isPickable=false;dome.infiniteDistance=true;
   dome.renderingGroupId=0;
+  const cloudMat=mat('Alpine soft cloud','#edf4f0',1);
+  cloudMat.emissiveColor=C('#d9e6e2');
+  cloudMat.alpha=.76;
+  for(let i=0;i<(isMobile?8:14);i++){
+    const cloud=new B.TransformNode('Alpine cloud cluster '+i,scene);
+    cloud.position=V(-1750+(i%7)*560,285+(i%4)*46,-1600+Math.floor(i/7)*1900);
+    const count=3+(i%3);
+    for(let j=0;j<count;j++){
+      polySphere('Cloud puff '+i+'-'+j,cloud,[(j-(count-1)/2)*18,(j%2)*5,Math.sin(j*2)*8],[24+(j%2)*9,7+(j%3)*3,11+(j%2)*5],cloudMat,1);
+    }
+    cloudNodes.push(cloud);
+  }
 }
 function makeDiscoveryBeacons() {
   const glow=mat('Discovery beacon light','#94e6c0',.2,.15);
@@ -541,6 +555,11 @@ function updateWorldEnvironment(dt) {
   const fog=B.Color3.Lerp(C('#718b9c'),C('#b9cbd0'),daylight);
   scene.fogColor=fog;
   scene.clearColor=new B.Color4(fog.r,fog.g,fog.b,1);
+  for(let i=0;i<cloudNodes.length;i++){
+    const cloud=cloudNodes[i];
+    cloud.position.x+=dt*(1.6+(i%4)*.35);
+    if(cloud.position.x>2250)cloud.position.x=-2250;
+  }
 }
 function buildScene() {
   scene=new B.Scene(engine);
@@ -638,7 +657,6 @@ function resetRun() {
     playerPhysics.body.setAngularVelocity(V(0,0,0));
     playerPhysics.body.setAngularDamping(7.5);
     playerPhysics.body.setLinearDamping(.16);
-    playerPhysics.body.wakeUp();
   }
   Object.keys(input).forEach(k=>{if(k!=='stick')input[k]=false;});
   activePointers.clear();input.stick=0;boostToastShown=false;
@@ -708,7 +726,7 @@ function updatePlayer(dt) {
     const targetX=fx*speed,targetZ=fz*speed;
     playerPhysics.body.setLinearVelocity(V(lerp(current.x,targetX,blend),current.y,lerp(current.z,targetZ,blend)));
     playerPhysics.body.setAngularVelocity(V(0,yawRate,0));
-    playerPhysics.body.wakeUp();
+    
   }
 
   playerPosition.x=playerRoot.position.x;
@@ -726,7 +744,6 @@ function updatePlayer(dt) {
   }
   const ground=terrainHeight(playerPosition.x,playerPosition.z);
   trickRoot.rotation.set(0,0,-steer*.045);
-  playerRoot.rotation.z=-steer*.025;
   riderRoot.position.y=Math.sin(sceneTime*8)*Math.min(.018,Math.abs(speed)*.0007);
   if(riderRig.armL&&riderRig.armR){
     const rideCycle=sceneTime*(2.2+Math.abs(speed)*.16);
