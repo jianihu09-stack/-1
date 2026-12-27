@@ -39,6 +39,7 @@ try {
       document.querySelector('#gameCanvas').height > 0,
     character: document.documentElement.dataset.ridgelineCharacter || 'missing',
     physics: document.documentElement.dataset.ridgelinePhysics || 'missing',
+    environmentAssets: Number(document.documentElement.dataset.ridgelineEnvironmentAssets || 0),
     menuVisible: !document.querySelector('#menuScreen').classList.contains('hidden')
   }));
 
@@ -47,6 +48,7 @@ try {
   if (!ready.menuVisible) failures.push('Main menu did not become visible.');
   if (ready.character !== 'cc0-glb') failures.push('Licensed mountain biker GLB did not load; got ' + ready.character);
   if (ready.physics !== 'havok') failures.push('Havok did not initialize; got ' + ready.physics);
+  if (ready.environmentAssets !== 10) failures.push('Expected 10 CC0 environment asset groups; got ' + ready.environmentAssets);
 
   await fs.mkdir('test-artifacts', { recursive: true });
   await page.screenshot({ path: 'test-artifacts/ridgeline-menu.png', fullPage: true });
@@ -99,6 +101,8 @@ try {
   await page.locator('#pauseScreen').waitFor({ state: 'hidden' });
 
   await page.screenshot({ path: 'test-artifacts/ridgeline-gameplay.png', fullPage: true });
+
+  await page.close();
 
   const mobile = await browser.newPage({
     viewport: { width: 390, height: 844 },
