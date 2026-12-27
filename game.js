@@ -33,7 +33,7 @@ let cloudNodes=[];
 let discoveriesFound=new Set();
 let activityMode='route', selectedActivity='route';
 let journalReturnState='playing';
-let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup;
+let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup, skiPoleGroup;
 let wheelFront, wheelRear, playerMeshes = [];
 let importedBikeGroup = null, importedBikeLoaded = false;
 let mode = 'bike', selectedMode = 'bike', state = 'menu';
@@ -468,13 +468,13 @@ function makeCharacter() {
   legL.parent=riderRoot;legL.position=V(-.2,1.24,-.05);
   tube('Low-poly left thigh and shin',legL,[[0,0,0],[-.08,-.34,.19],[-.06,-.78,.34]],.145,pants,6);
   polySphere('Left knee guard',legL,[-.08,-.4,.22],[.16,.17,.15],jacketLight,1);
-  box('Left boot',legL,[-.07,-.86,.48],[.27,.17,.43],rubber);
+  const bootL=box('Left boot',legL,[-.07,-.86,.48],[.27,.17,.43],rubber);
   const legR=new B.TransformNode('Animated right leg pivot',scene);
   legR.parent=riderRoot;legR.position=V(.2,1.24,-.05);
   tube('Low-poly right thigh and shin',legR,[[0,0,0],[.08,-.34,.19],[.06,-.78,.34]],.145,pants,6);
   polySphere('Right knee guard',legR,[.08,-.4,.22],[.16,.17,.15],jacketLight,1);
-  box('Right boot',legR,[.07,-.86,.48],[.27,.17,.43],rubber);
-  riderRig={armL,armR,legL,legR};
+  const bootR=box('Right boot',legR,[.07,-.86,.48],[.27,.17,.43],rubber);
+  riderRig={armL,armR,legL,legR,bootL,bootR};
 
 
   bikeGroup=new B.TransformNode('Mountain bike assembly',scene);bikeGroup.parent=trickRoot;
@@ -500,16 +500,18 @@ function makeCharacter() {
   tube('Bike pedal right',bikeGroup,[[.26,.69,-.05],[.42,.69,-.05]],.045,rubber);
 
   snowGroup=new B.TransformNode('Snowboard equipment',scene);snowGroup.parent=trickRoot;
-  const snowboardBase=B.MeshBuilder.CreateBox('Snowboard composite base',{width:.43,height:.1,depth:2.22},scene);
+  // Board length runs across the rider, perpendicular to the forward travel axis.
+  const snowboardBase=B.MeshBuilder.CreateBox('Snowboard composite base',{width:2.22,height:.1,depth:.43},scene);
   snowboardBase.parent=snowGroup;snowboardBase.position=V(0,.13,0);snowboardBase.material=boardMat;
-  const snowboardDeck=B.MeshBuilder.CreateBox('Snowboard top sheet',{width:.35,height:.035,depth:1.92},scene);
+  const snowboardDeck=B.MeshBuilder.CreateBox('Snowboard top sheet',{width:1.92,height:.035,depth:.35},scene);
   snowboardDeck.parent=snowGroup;snowboardDeck.position=V(0,.2,0);snowboardDeck.material=boardTop;
-  for(const z of [-1.02,1.02]){
+  for(const x of [-1.02,1.02]){
     const tip=B.MeshBuilder.CreateSphere('Snowboard raised tip',{diameter:1,segments:8},scene);
-    tip.parent=snowGroup;tip.position=V(0,.17,z);tip.scaling=V(.2,.09,.2);tip.material=boardMat;
+    tip.parent=snowGroup;tip.position=V(x,.17,0);tip.scaling=V(.2,.09,.2);tip.material=boardMat;
   }
-  for(const x of [-.09,.09]){
-    box('Snowboard binding',snowGroup,[x,.27,.28],[.13,.08,.28],orange);
+  for(const x of [-.2,.2]){
+    box('Snowboard binding',snowGroup,[x,.27,0],[.14,.08,.28],orange);
+    box('Snowboard binding strap',snowGroup,[x,.32,0],[.22,.035,.055],metal);
   }
 
   glideGroup=new B.TransformNode('Pair of alpine skis',scene);glideGroup.parent=trickRoot;
@@ -530,11 +532,17 @@ function makeCharacter() {
 function setModeVisibility(next) {
   if(!MODES[next])return;
   mode=next;
-  if(bikeGroup)bikeGroup.setEnabled(next==='bike');
-  if(riderRoot)riderRoot.setEnabled(true);
+  const useImportedBike=next==='bike'&&importedBikeLoaded;
+  if(bikeGroup)bikeGroup.setEnabled(next==='bike'&&!useImportedBike);
+  if(riderRoot)riderRoot.setEnabled(!useImportedBike);
   if(snowGroup)snowGroup.setEnabled(next==='snow');
   if(glideGroup)glideGroup.setEnabled(next==='tour');
-  if(importedBikeGroup)importedBikeGroup.setEnabled(false);
+  if(importedBikeGroup)importedBikeGroup.setEnabled(useImportedBike);
+  if(riderRig.bootL&&riderRig.bootR){
+    const snowboardStance=next==='snow';
+    riderRig.bootL.position.z=snowboardStance?0:.48;
+    riderRig.bootR.position.z=snowboardStance?0:.48;
+  }
   document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===next));
   document.querySelectorAll('[data-select-mode]').forEach(b=>b.classList.toggle('selected',b.dataset.selectMode===next));
   $('modeName').textContent=MODES[next].name;
@@ -974,10 +982,10 @@ function updatePlayer(dt) {
     const rideCycle=sceneTime*(2.2+Math.abs(speed)*.16);
     riderRig.armL.rotation.x=Math.sin(rideCycle)*.045;
     riderRig.armR.rotation.x=-Math.sin(rideCycle)*.045;
-    riderRig.armL.rotation.y=-steer*.12;
-    riderRig.armR.rotation.y=-steer*.12;
-    riderRig.armL.rotation.z=mode==='bike'?0:-.34;
-    riderRig.armR.rotation.z=mode==='bike'?0:.34;
+    riderRig.armL.rotation.y=mode==='bike'?-steer*.12:(mode==='snow'?-0.95:-0.32-steer*.06);
+    riderRig.armR.rotation.y=mode==='bike'?-steer*.12:(mode==='snow'?0.95:0.32+steer*.06);
+    riderRig.armL.rotation.z=mode==='bike'?0:mode==='snow'?.02:-.24;
+    riderRig.armR.rotation.z=mode==='bike'?0:mode==='snow'?.02:.24;
     riderRig.legL.rotation.x=mode==='bike'?Math.sin(rideCycle)*.18:0;
     riderRig.legR.rotation.x=mode==='bike'?Math.sin(rideCycle+Math.PI)*.18:0;
   }
@@ -1117,13 +1125,18 @@ async function boot() {
     engine.setHardwareScalingLevel(isMobile?1.15:1);
     $('bootText').textContent='生成阿尔卑斯山脉与连续雪道…';
     buildScene();
-    $('bootText').textContent='加载低多边形卡通角色与物理碰撞…';
+    $('bootText').textContent='加载授权 3D 山地车手模型…';
+    await loadMountainBikerAsset();
+    $('runtimeStatus').textContent=(physicsEnabled?'Havok 物理已启用':'兼容运动控制已启用')+' · '+(importedBikeLoaded?'授权 3D 车手模型已加载':'程序化角色备用模型');
+    document.documentElement.dataset.ridgelineCharacter=importedBikeLoaded?'cc0-glb':'procedural-fallback';
+    document.documentElement.dataset.ridgelinePhysics=physicsEnabled?'havok':'fallback';
     setupControls();
     resetRun();
     $('bootText').textContent='完成角色模型、光照与碰撞路线…';
     state='menu';
     $('bootScreen').classList.add('hidden');
     $('menuScreen').classList.remove('hidden');
+    document.documentElement.dataset.ridgelineReady='true';
     engine.runRenderLoop(()=>{
       const now=performance.now();
       const dt=lastFrame?Math.min((now-lastFrame)/1000,.05):0;
