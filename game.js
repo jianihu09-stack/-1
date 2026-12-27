@@ -64,6 +64,8 @@ let journalReturnState='playing',mapReturnState='playing',activeRegion=null;
 let playerRoot, trickRoot, riderRoot, bikeGroup, snowGroup, glideGroup, skiPoleGroup;
 let wheelFront, wheelRear, playerMeshes = [];
 let importedBikeGroup = null, importedBikeLoaded = false;
+let environmentAssetCount=0;
+const environmentAssets={};
 let mode = 'bike', selectedMode = 'bike', state = 'menu';
 let elapsed = 0, score = 0, checkpointIndex = 0;
 let heading = 0, speed = 0;
@@ -617,6 +619,106 @@ async function loadMountainBikerAsset() {
     return false;
   }
 }
+async function loadEnvironmentAssets(){
+  if(!B.SceneLoader||!B.SceneLoader.ImportMeshAsync){
+    console.warn('glTF loader unavailable; keeping procedural scenery.');
+    document.documentElement.dataset.ridgelineEnvironmentAssets='0';
+    return 0;
+  }
+  const specs=[
+    ['pine','pine-tree.glb'],['shrub','woodland-shrub.glb'],['stone','river-stone.glb'],
+    ['signpost','signpost.glb'],['trailMarker','trail-marker.glb'],['deer','deer.glb'],
+    ['fox','red-fox.glb'],['bench','bench.glb'],['cobblestone','market-cobblestone.glb'],
+    ['stall','village-market-stall.glb']
+  ];
+  const loaded=await Promise.allSettled(specs.map(async([key,file])=>{
+    const result=await B.SceneLoader.ImportMeshAsync(null,'./vendor/environment/',file,scene);
+    const roots=result.meshes.filter(m=>!m.parent||m.parent===scene);
+    const renderables=result.meshes.filter(m=>typeof m.getTotalVertices==='function'&&m.getTotalVertices()>0);
+    if(!roots.length||!renderables.length)throw new Error(file+' contains no usable meshes.');
+    const root=new B.TransformNode('Environment prototype '+key,scene);
+    roots.forEach(m=>{m.parent=root;m.isPickable=false;});
+    root.setEnabled(false);
+    environmentAssets[key]=root;
+    return key;
+  }));
+  loaded.forEach((result,index)=>{
+    if(result.status==='fulfilled')environmentAssetCount++;
+    else console.warn('Optional CC0 environment asset unavailable:',specs[index][1],result.reason);
+  });
+  function place(key,name,x,z,scale,yaw=0){
+    const prototype=environmentAssets[key];
+    if(!prototype)return null;
+    const clone=prototype.clone(name,sceneRoot,false);
+    if(!clone)return null;
+    clone.setEnabled(true);
+    clone.position=V(x,terrainHeight(x,z),z);
+    clone.scaling=V(scale,scale,scale);
+    clone.rotation=V(0,yaw,0);
+    const meshes=clone.getChildMeshes(false);
+    meshes.forEach(mesh=>{
+      mesh.isPickable=false;
+      mesh.receiveShadows=true;
+      if(shadowGenerator&&meshes.length<180)shadowGenerator.addShadowCaster(mesh);
+    });
+    return clone;
+  }
+  // Hero pines add varied silhouettes around the forest edge.
+  for(let i=0;i<(isMobile?10:28);i++){
+    const z=-980+seeded(i,101)*1570;
+    const side=i%2===0?1:-1;
+    const x=routeX(z)+side*(78+seeded(i,102)*135);
+    place('pine','CC0 alpine pine '+i,x,z,1.85+seeded(i,103)*.5,seeded(i,104)*TAU);
+  }
+  // Shrubs and river stones give the trail shoulders a less repetitive profile.
+  for(let i=0;i<(isMobile?18:42);i++){
+    const z=-980+seeded(i,111)*2570,side=i%2===0?1:-1;
+    const x=routeX(z)+side*(18+seeded(i,112)*42);
+    place('shrub','CC0 woodland shrub '+i,x,z,.78+seeded(i,113)*.48,seeded(i,114)*TAU);
+  }
+  for(let i=0;i<(isMobile?10:24);i++){
+    const z=-880+seeded(i,121)*2480,side=i%2===0?1:-1;
+    const x=routeX(z)+side*(17+seeded(i,122)*28);
+    place('stone','CC0 river stone '+i,x,z,.8+seeded(i,123)*1.15,seeded(i,124)*TAU);
+  }
+  // Field markers and signposts make the four-region exploration structure readable.
+  DISCOVERY_POINTS.forEach((point,i)=>{
+    const side=i%2===0?1:-1;
+    const x=routeX(point.z)+point.offset+side*8;
+    place('trailMarker','CC0 field marker '+i,x,point.z,1,Math.atan2(routeX(point.z+2)-routeX(point.z-2),4));
+  });
+  [-1370,-760,-110,520,1090,1510].forEach((z,i)=>{
+    const x=routeX(z)+(i%2===0?1:-1)*31;
+    place('signpost','CC0 region sign '+i,x,z,1.05,Math.atan2(routeX(z+2)-routeX(z-2),4));
+  });
+  // Quiet, static wildlife silhouettes are placed away from the travel line.
+  for(let i=0;i<(isMobile?1:3);i++){
+    const z=-880+i*185,x=routeX(z)+(i%2===0?1:-1)*185;
+    place('deer','CC0 deer scenery '+i,x,z,.72,Math.PI+i*.7);
+  }
+  for(let i=0;i<(isMobile?1:2);i++){
+    const z=-620+i*245,x=routeX(z)+(i%2===0?-1:1)*165;
+    place('fox','CC0 red fox scenery '+i,x,z,1.05,i*.9);
+  }
+  [-1180,-620,-60,500,1060,1560].forEach((z,i)=>{
+    const x=routeX(z)+(i%2===0?1:-1)*67;
+    place('bench','CC0 lookout bench '+i,x,z,1.05,Math.PI+(i%2)*.18);
+  });
+  // A compact cobblestone forecourt and market stalls give the village a focal point.
+  const villageZ=1580,villageX=routeX(villageZ)+62;
+  if(environmentAssets.cobblestone){
+    for(let gx=-1;gx<=1;gx++)for(let gz=-1;gz<=1;gz++){
+      place('cobblestone','Village cobblestone '+gx+' '+gz,villageX+gx*2.35,villageZ+gz*2.35,.98,0);
+    }
+  }
+  if(environmentAssets.stall){
+    for(let i=0;i<3;i++)place('stall','Village market stall '+i,villageX+(i-1)*7,villageZ+9,1.05,Math.PI);
+  }
+  document.documentElement.dataset.ridgelineEnvironmentAssets=String(environmentAssetCount);
+  console.info('CC0 environment model groups loaded:',environmentAssetCount,'of',specs.length);
+  return environmentAssetCount;
+}
+
 function makeSkyDome() {
   const texture=new B.DynamicTexture('Alpine sky gradient',{width:1024,height:512},scene,false);
   const c=texture.getContext();
@@ -1228,7 +1330,9 @@ async function boot() {
     buildScene();
     $('bootText').textContent='加载授权 3D 山地车手模型…';
     await loadMountainBikerAsset();
-    $('runtimeStatus').textContent=(physicsEnabled?'Havok 物理已启用':'兼容运动控制已启用')+' · '+(importedBikeLoaded?'授权 3D 车手模型已加载':'程序化角色备用模型');
+    $('bootText').textContent='加载 CC0 山林、溪石与山谷建筑…';
+    await loadEnvironmentAssets();
+    $('runtimeStatus').textContent=(physicsEnabled?'Havok 物理已启用':'兼容运动控制已启用')+' · '+(importedBikeLoaded?'授权 3D 车手模型已加载':'程序化角色备用模型')+' · '+environmentAssetCount+' 组环境模型';
     document.documentElement.dataset.ridgelineCharacter=importedBikeLoaded?'cc0-glb':'procedural-fallback';
     document.documentElement.dataset.ridgelinePhysics=physicsEnabled?'havok':'fallback';
     setupControls();
